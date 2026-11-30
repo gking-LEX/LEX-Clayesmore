@@ -13,7 +13,7 @@
 // banner on every screen. After a reload into a current copy the list is shown, not lost.
 (function(W){
   'use strict';
-  var V=186;                                    // = CURRENT_VERSION without the "v" (lex-tests checks)
+  var V=187;                                    // = CURRENT_VERSION without the "v" (lex-tests checks)
   var JKEY='lex12-blockedwrites',MAXJ=300;
   var AUDIT=/\/rest\/v1\/(lex_log|lex_signins)(\?|$)/;   // the database records the version, never refuses
   var NOISE=/-(presence|appversion|synctest)/;           // lex_data keys that are nobody's edits
@@ -1101,7 +1101,7 @@ function buildExcelFilterPopup(opts){
 //   SYSTEM_YEAR_LABEL = "2026-27"
 //   PLANNING_YEAR_MODE = true  (shows yellow "Planning Year — not yet active" banner)
 //   LS_PREFIX = "lex12-"
-const CURRENT_VERSION = 'v186';
+const CURRENT_VERSION = 'v187';
 const DEBUG=false; // v121: gate verbose logs; console.error/warn stay live
 function dlog(){ if(DEBUG){ try{ console.log.apply(console,arguments); }catch(_){} } }
 // ── Admin allow-list (v109) ───────────────────────────────
@@ -1775,7 +1775,7 @@ function mkVenueMultiSel(act,opts){
       doSave();rebuild();onDone();
     }});
     addSel.appendChild(h("option",{value:""},"+ venue"));
-    avail.forEach(n=>addSel.appendChild(h("option",{value:n},n)));
+    _lazySelect(addSel,()=>avail.forEach(n=>addSel.appendChild(h("option",{value:n},n)))); // v187: filled when opened
     wrap.appendChild(addSel);
   }
   rebuild();
@@ -1820,6 +1820,18 @@ function saCode(key){return key.split("|")[1];}
 // text, which is how a surname and a leaver's code got in as leads (28 Sept). A stored code
 // that isn't on the roster stays visible and marked, rather than showing as "TBC" while the
 // data still holds it — the main Lead dropdown did exactly that, so bad codes went unseen.
+// v187: fill a long dropdown only when someone opens it. Settings → Activities built every staff
+// and venue list in full for all 127 activities: 32,000 <option>s, 78% of the page's 41,000
+// elements. Every date click and lead pick rebuilt the whole table, which froze a school laptop
+// for about 4.5 seconds each time (26 Nov). Now each list shows its current choice, and the rest
+// arrive on the first click, tap, focus or key press.
+function _lazySelect(sel,fill){
+  let done=false;
+  const go=()=>{if(done)return;done=true;const v=sel.value;fill();sel.value=v;};
+  ["mousedown","focus","keydown","touchstart"].forEach(ev=>sel.addEventListener(ev,go));
+  sel._fillNow=go;
+  return sel;
+}
 function _staffCodeSelect(value,onPick,width){
   const cur=value||"";
   const known=staff.some(s=>s.c===cur);
@@ -1828,8 +1840,11 @@ function _staffCodeSelect(value,onPick,width){
     onChange:e=>onPick(e.target.value)});
   sel.appendChild(h("option",{value:"",selected:!cur},"TBC"));
   if(cur&&!known)sel.appendChild(h("option",{value:cur,selected:true},cur+" — not on roster"));
-  sortedStaff(staff).forEach(s=>sel.appendChild(h("option",{value:s.c,selected:s.c===cur},s.n.split(" ")[0]+" ("+s.c+")")));
-  return sel;
+  const label=s=>s.n.split(" ")[0]+" ("+s.c+")";
+  const curS=known?staff.find(s=>s.c===cur):null;
+  const ph=curS?sel.appendChild(h("option",{value:cur,selected:true},label(curS))):null; // v187: shown until opened
+  return _lazySelect(sel,()=>{if(ph)sel.removeChild(ph);
+    sortedStaff(staff).forEach(s=>sel.appendChild(h("option",{value:s.c,selected:s.c===cur},label(s))));});
 }
 // v170: what removing a staff member would leave pointing at a code nobody has. Before v170,
 // removal deleted EVERY staff-calendar entry for the code — past Saturdays included, so the
@@ -5338,12 +5353,12 @@ function getUnstaffed(){
 // count, so "is this covered?" meant counting initials by eye. Staffing is per session, so a
 // split counts P1 and P4 separately against the staff needed (a.staffReq, per session); a
 // whole-day activity is short if either session is.
-function actStaffCellModel(a,di){
+function actStaffCellModel(a,di,keys){
   const split=isSplitAct(a);
   const runs=split?["A","B"]:(a.sess==="A"?["A"]:a.sess==="B"?["B"]:["A","B"]);
   const compFor={A:split?a.sessA:a.n,B:split?a.sessB:a.n};
   const per={A:new Map(),B:new Map()};
-  saKeysForDate(di).forEach(k=>{
+  (keys||saKeysForDate(di)).forEach(k=>{
     const v=saGet(k);if(!v)return;
     const s=k.split("|")[2]||"",code=saCode(k);
     runs.forEach(S=>{
@@ -6570,6 +6585,11 @@ function renderActCal(el){
   el.appendChild(subBar);
 
   if(actSub==="capacity"){renderCapacity(el);return;}
+  // v187: index once per draw. Each cell scanned every per-date entry (about 1,700) and every
+  // staff-calendar key for its activity and date — millions of string checks, ~4.6 s a draw on a
+  // school laptop.
+  const _pdCount={};Object.entries(allocDateOverrides).forEach(([k,v])=>{const key=k.slice(0,k.indexOf("|"))+"\u0001"+v;_pdCount[key]=(_pdCount[key]||0)+1;});
+  const _saKeys={};Object.keys(sa).forEach(k=>{const d=k.slice(0,k.indexOf("|"));(_saKeys[d]=_saKeys[d]||[]).push(k);});
   // v185: names or counts only in each date cell.
   const _viewBar=h("div",{className:"flex mb-8",style:{gap:"6px",alignItems:"center",fontSize:"12px",color:"var(--text2)"}},"Staff in each date:");
   [[false,"Names and count"],[true,"Count only"]].forEach(([v,l])=>_viewBar.appendChild(h("button",{className:"btn btn-sm "+(_actCalCountsOnly===v?"btn-primary":"btn-ghost"),onClick:()=>{
@@ -6615,7 +6635,7 @@ function renderActCal(el){
   // Row 2: individual date column headers
   const hr2=h("tr");
   // v185: activities with fewer staff than needed, per date, in the header.
-  const _shortByDi={};_sortedDIs.forEach(di=>{_shortByDi[di]=acts.filter(a=>(a.di||[]).includes(di)&&actStaffCellModel(a,di).short).length;});
+  const _shortByDi={};_sortedDIs.forEach(di=>{_shortByDi[di]=acts.filter(a=>(a.di||[]).includes(di)&&actStaffCellModel(a,di,_saKeys[di]||[]).short).length;});
   _sortedDIs.forEach(di=>{
     const d=dates[di];
     const isSpecialDay=d.note&&(d.note.toLowerCase().includes("open")||d.note.toLowerCase().includes("morning")||d.note.toLowerCase().includes("exeat")||d.note.toLowerCase().includes("prep")||d.note.toLowerCase().includes("event")||d.note.toLowerCase().includes("speech")||d.note.toLowerCase().includes("sports"));
@@ -6668,7 +6688,7 @@ function renderActCal(el){
     // Date columns
     _sortedDIs.forEach(di=>{
       const on=a.di.includes(di);
-      const perDateCount=Object.entries(allocDateOverrides).filter(([k,v])=>k.startsWith(di+"|")&&v===a.n).length;
+      const perDateCount=_pdCount[di+"\u0001"+a.n]||0; // v187: indexed above
       const allocHere=countByActDate[a.n+"|"+di]||0;
       const hasActivity=on||perDateCount>0;
       const td=h("td",{style:{
@@ -6677,7 +6697,7 @@ function renderActCal(el){
         borderLeft:_htBoundary.has(di)?"2px solid var(--border2)":""
       }});
       if(hasActivity){
-        const sm=actStaffCellModel(a,di); // v185: count, staff needed, every code
+        const sm=actStaffCellModel(a,di,_saKeys[di]||[]); // v185: count, staff needed, every code; v187: keys indexed
         if(sm.total||on)td.appendChild(_actStaffCell(sm));
         if(allocHere>0){
           const capStr=a.cap>0?("/"+a.cap):"";
@@ -14332,7 +14352,8 @@ function renderAdminActs(el){
     tr.appendChild(h("td",null,mk("cap","60px","number")));
     tr.appendChild(h("td",{title:"Staff needed per session (P1 and P4 each). Shown against who is on, on the Activities calendar."},mk("staffReq","48px","number"))); // v185
     // Lead dropdown
-    const ls=_staffCodeSelect(a.lead,v=>{a.lead=v;syncRosterToCalendar();rebuildAdminPreserveScroll();},"75px"); // v170
+    // v187: the dropdown already shows the choice, so no table rebuild (it froze a laptop ~4.5 s).
+    const ls=_staffCodeSelect(a.lead,v=>{a.lead=v;syncRosterToCalendar();ls.style.color="";ls.title="";},"75px"); // v170
     ls.setAttribute("data-fkey",a.id+"|lead");
     // Additional staff — inline multi-tag picker
     // v168: lead, additional-staff tags and "+ add" sit on one line (they were stacked four deep).
@@ -14340,13 +14361,13 @@ function renderAdminActs(el){
     const rosterLine=h("div",{className:"act-inline"});rosterCell.appendChild(rosterLine);
     rosterLine.appendChild(ls);
     const rosterTags=h("div",{className:"act-inline"});
-    (a.staff||[]).filter(Boolean).forEach((sc,si)=>{
-      const tag=h("span",{style:{background:"var(--surface3)",border:"1px solid var(--border)",borderRadius:"4px",padding:"1px 5px",fontSize:"10px",display:"inline-flex",alignItems:"center",gap:"3px"}},
+    // v187: tags are added and removed in place rather than by rebuilding all 127 rows.
+    const _mkTag=sc=>h("span",{style:{background:"var(--surface3)",border:"1px solid var(--border)",borderRadius:"4px",padding:"1px 5px",fontSize:"10px",display:"inline-flex",alignItems:"center",gap:"3px"}},
         sc,
-        h("span",{style:{cursor:"pointer",color:"var(--red)",fontWeight:700,lineHeight:1},onClick:()=>{a.staff.splice(si,1);saveAll();rebuildAdminPreserveScroll();}},"×")
-      );
-      rosterTags.appendChild(tag);
-    });
+        h("span",{style:{cursor:"pointer",color:"var(--red)",fontWeight:700,lineHeight:1},onClick:ev=>{const i=(a.staff||[]).indexOf(sc);if(i>=0)a.staff.splice(i,1);saveAll();ev.currentTarget.parentElement.remove();
+          // …and back into "+ add" if that list has already been opened (otherwise it is worked out on opening)
+          const s=staff.find(x=>x.c===sc);if(s&&addStaffSel.options.length>1&&![...addStaffSel.options].some(o=>o.value===sc))addStaffSel.appendChild(h("option",{value:sc},s.n.split(" ")[0]+" ("+sc+")"));}},"×"));
+    (a.staff||[]).filter(Boolean).forEach(sc=>rosterTags.appendChild(_mkTag(sc)));
     rosterLine.appendChild(rosterTags);
     // v168: one activity has 51 additional staff. On one line that made the column ~2,500px wide
     // and pushed every other column off screen, so show three and the rest on demand.
@@ -14365,15 +14386,16 @@ function renderAdminActs(el){
     const addStaffSel=h("select",{"data-fkey":a.id+"|addstaff",title:"Add another member of staff",style:{width:"64px",fontSize:"10px"},onChange:e=>{
       const val=e.target.value;if(!val)return;
       if(!a.staff)a.staff=[];
-      if(!a.staff.includes(val)&&val!==a.lead){a.staff.push(val);syncRosterToCalendar();rebuildAdminPreserveScroll();}
+      if(!a.staff.includes(val)&&val!==a.lead){a.staff.push(val);syncRosterToCalendar();rosterTags.appendChild(_mkTag(val)); // v187: in place
+        const o=[...e.target.options].find(x=>x.value===val);if(o)o.remove();}
       e.target.value="";
     }});
     addStaffSel.appendChild(h("option",{value:""},"+ add"));
-    staff.forEach(s=>{
+    _lazySelect(addStaffSel,()=>staff.forEach(s=>{ // v187: filled when opened
       if(s.c!==a.lead&&!(a.staff||[]).includes(s.c)){
         addStaffSel.appendChild(h("option",{value:s.c},s.n.split(" ")[0]+" ("+s.c+")"));
       }
-    });
+    }));
     rosterLine.appendChild(addStaffSel);
     tr.appendChild(rosterCell);
     const venueTd=h("td",null);
@@ -14510,7 +14532,11 @@ function renderAdminActs(el){
         className:"btn btn-xs","data-fkey":"d|"+a.id+"|"+di,
         style:{background:isOn?"var(--accent)":"var(--surface2)",color:isOn?"#fff":"var(--text3)",border:"1px solid "+(isOn?"var(--accent)":"var(--border)"),padding:"2px 4px",fontSize:"9px",minWidth:"32px",outline:isSpecial&&isOn?"2px solid var(--amber)":"none"},
         title:d.label+(d.note?" — "+d.note:""),
-        onClick:()=>{if(a.di.includes(di))a.di=a.di.filter(x=>x!==di);else{a.di.push(di);a.di.sort();}saveAll();rebuildAdminPreserveScroll();}
+        onClick:e=>{if(a.di.includes(di))a.di=a.di.filter(x=>x!==di);else{a.di.push(di);a.di.sort((x,y)=>x-y);}saveAll();
+          // v187: repaint this button only. Rebuilding all 127 rows for one date took ~4.5 s on a
+          // school laptop. (The sort was also alphabetical: 10 came before 8.)
+          const on2=a.di.includes(di),b=e.currentTarget;b.style.background=on2?"var(--accent)":"var(--surface2)";b.style.color=on2?"#fff":"var(--text3)";
+          b.style.border="1px solid "+(on2?"var(--accent)":"var(--border)");b.style.outline=isSpecial&&on2?"2px solid var(--amber)":"none";}
       },d.label.replace("Sat ","").replace(/[A-Za-z]+ /,"").trim()+(isSpecial?"★":"")));
     });
     dd.appendChild(dbtn);tr.appendChild(dd);

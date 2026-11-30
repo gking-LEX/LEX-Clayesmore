@@ -1670,6 +1670,7 @@ var LVR_SRC = [
   grab("const STAFF_TAIL_ORDER=", "\r\n", "STAFF_TAIL_ORDER"),
   grab("function staffSortKey(", "\r\n}", "staffSortKey"),
   grab("function sortedStaff(", "\r\n", "sortedStaff"),
+  grab("function _lazySelect(sel,fill){", "\r\n}", "_lazySelect"),
   grab("function _staffCodeSelect(", "\r\n}", "_staffCodeSelect"),
   grab("function staffRemovalPlan(", "\r\n}", "staffRemovalPlan"),
   grab("function applyStaffRemoval(", "\r\n}", "applyStaffRemoval")
@@ -1677,7 +1678,7 @@ var LVR_SRC = [
 // Just enough of a DOM for the real h() to build a <select> the test can read.
 var LVR = w => new Function("W", `
   class Node{} class El extends Node{constructor(t){super();this.tagName=t.toUpperCase();this.style={};this.kids=[];this.attrs={};this.on={};this.className="";}
-    appendChild(c){this.kids.push(c);return c;} setAttribute(k,v){this.attrs[k]=String(v);} addEventListener(t,f){this.on[t]=f;}}
+    appendChild(c){this.kids.push(c);return c;} removeChild(c){this.kids=this.kids.filter(k=>k!==c);return c;} setAttribute(k,v){this.attrs[k]=String(v);} addEventListener(t,f){this.on[t]=f;}}
   class Txt extends Node{constructor(s){super();this.text=s;}}
   const document={createElement:t=>new El(t),createTextNode:s=>new Txt(s)};
   let acts=W.acts,staff=W.staff,sa=W.sa,dates=W.dates;
@@ -1725,19 +1726,24 @@ var LVR = w => new Function("W", `
   // The lead picker.
   const W3 = LVR(world());
   let picked = null;
-  const s1 = W3._staffCodeSelect("AAA", v => { picked = v; }, "75px"), o1 = W3.opts(s1);
-  t("picker: TBC first, then the roster", o1[0].v === "" && o1[0].text === "TBC" && o1.length === 1 + 4);
+  const s1 = W3._staffCodeSelect("AAA", v => { picked = v; }, "75px"), o0 = W3.opts(s1);
+  t("picker (v187): before it is opened, only TBC and the current choice", o0.length === 2 && o0[0].v === "" && o0[1].v === "AAA" && o0[1].sel);
+  const fire = (el, ev) => { if (el.on[ev]) el.on[ev](); };
+  fire(s1, "focus"); fire(s1, "mousedown");
+  const o1 = W3.opts(s1);
+  t("picker: once opened, TBC first, then the roster, each once", o1[0].v === "" && o1[0].text === "TBC" && o1.length === 1 + 4
+    && new Set(o1.map(o => o.v)).size === 5, JSON.stringify(o1.map(o => o.v)));
   t("picker: the stored code is the one selected", o1.filter(o => o.sel).map(o => o.v).join() === "AAA");
   s1.on.change({ target: { value: "CCC" } });
   t("picker: choosing someone hands their code back", picked === "CCC");
-  const o2 = W3.opts(W3._staffCodeSelect("", () => {}));
+  const s2 = W3._staffCodeSelect("", () => {}); fire(s2, "keydown"); const o2 = W3.opts(s2);
   t("picker: an empty lead shows TBC", o2.filter(o => o.sel).map(o => o.v).join() === "");
-  const s3 = W3._staffCodeSelect("Zorbo", () => {}), o3 = W3.opts(s3);
+  const s3 = W3._staffCodeSelect("Zorbo", () => {}); fire(s3, "touchstart"); const o3 = W3.opts(s3);
   t("picker: a code not on the roster stays visible and selected, marked", o3.some(o => o.v === "Zorbo" && o.sel && /not on roster/.test(o.text)));
   t("picker: …and the box is shown in red with a reason", s3.style.color === "var(--red)" && /not on the staff roster/.test(s3.attrs.title || ""));
   t("picker: a known code is not flagged", !W3._staffCodeSelect("AAA", () => {}).style.color);
   // Wiring in the page.
-  t("the main Lead uses the roster picker", has('const ls=_staffCodeSelect(a.lead,v=>{a.lead=v;syncRosterToCalendar();rebuildAdminPreserveScroll();},"75px"); // v170'));
+  t("the main Lead uses the roster picker", has('const ls=_staffCodeSelect(a.lead,v=>{a.lead=v;syncRosterToCalendar();ls.style.color="";ls.title="";},"75px"); // v170'));
   t("the Split panel's P1 and P4 leads use it too (no free text)",
     has('colA.appendChild(mkLeadSplit("Lead","sessALead"));') && has('colB.appendChild(mkLeadSplit("Lead","sessBLead"));') && !has('mkSplit("Lead code"'));
   t("removing staff goes through the dialog", has("onClick:()=>confirmStaffRemoval(s)},\"✕\")) // v170"));
@@ -3349,7 +3355,7 @@ function v184Tests() {
 // v185: the Activities calendar's staff cells, and Staff needed. Invented data only.
 function v185Tests() {
   S("v185 — Activities calendar: staff count, staff needed, every code; readable at any text size");
-  const M = [grab("function actStaffCellModel(a,di){", "\r\n}", "actStaffCellModel"), grab("function _actStaffCountText(sm){", "\r\n}", "_actStaffCountText"),
+  const M = [grab("function actStaffCellModel(a,di,keys){", "\r\n}", "actStaffCellModel"), grab("function _actStaffCountText(sm){", "\r\n}", "_actStaffCountText"),
     grab("function isSplitAct(a){", "}", "isSplitAct"), grab("function saKeysForDate(di){", "\r\n}", "saKeysForDate"),
     grab("function saGet(key){", "}", "saGet"), grab("function saCode(key){", "}", "saCode")].join("\n");
   const W = sa => new Function("sa", `function saRole(k){const v=sa[k];return v&&v.role||"support";}\n${M}\nreturn {actStaffCellModel,_actStaffCountText};`)(sa);
@@ -3383,9 +3389,9 @@ function v185Tests() {
   t("the export writes Staff Needed", has('"Type","SessALead","SessBLead","Staff Needed",..._dis.map(di=>dates[di].label)];') && has('a.staffReq?String(a.staffReq):""'));
   t("Settings → Activities has a Staff needed column and field", has('"Cap","Staff needed","Lead & Staff"') && has('mk("staffReq","48px","number")') && has('["Staff needed (per session)","staffReq","number"]') && has("staffReq:parseInt(inputs.staffReq.value,10)||0"));
   const cell = grab("function _actStaffCell(sm){", "\r\n}", "_actStaffCell");
-  t("the calendar cell uses the model, and shows every code (no five-code cut-off)", has("const sm=actStaffCellModel(a,di); // v185") && !has("staffOnDate.slice(0,5)") && /sm\.staff\.forEach/.test(cell));
+  t("the calendar cell uses the model, and shows every code (no five-code cut-off)", has("const sm=actStaffCellModel(a,di,_saKeys[di]||[]); // v185") && !has("staffOnDate.slice(0,5)") && /sm\.staff\.forEach/.test(cell));
   t("its text is sized in em, so Settings → Text Size reaches it", has(".actcal-staff{font-size:0.92em;") && !/fontSize:"\d+px"/.test(cell));
-  t("each date header counts the activities short that day, and shows it", has("_shortByDi[di]=acts.filter(a=>(a.di||[]).includes(di)&&actStaffCellModel(a,di).short).length;") && has('if(_shortByDi[di])thContent.push(h("div",'));
+  t("each date header counts the activities short that day, and shows it", has("_shortByDi[di]=acts.filter(a=>(a.di||[]).includes(di)&&actStaffCellModel(a,di,_saKeys[di]||[]).short).length;") && has('if(_shortByDi[di])thContent.push(h("div",'));
 }
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -3470,6 +3476,44 @@ async function v186Tests() {
     has('        setStaffDataState(syncStatus==="error"?"stale":"fresh");\r\n        if(isPublicTimetable())_pubRedraw();'));
 }
 
+// ════════════════════════════════════════════════════════════════════════════
+// v187: speed. Settings → Activities and the Activities calendar froze a school laptop for ~4.5 s.
+function v187Tests() {
+  S("v187 — Settings → Activities and the Activities calendar: fast enough to use");
+  const L = new Function(grab("function _lazySelect(sel,fill){", "\r\n}", "_lazySelect") + "\nreturn _lazySelect;")();
+  const sel = { value: "X", on: {}, addEventListener(t, f) { this.on[t] = f; } };
+  let fills = 0; L(sel, () => { fills++; sel.value = ""; });
+  t("a long list is not filled until the dropdown is touched", fills === 0);
+  ["mousedown", "focus", "keydown", "touchstart"].forEach(ev => { const s2 = { value: "", on: {}, addEventListener(t, f) { this.on[t] = f; } }; let n = 0; L(s2, () => n++);
+    if (s2.on[ev]) s2.on[ev](); t("…filled when opened by " + ev, n === 1); });
+  ["mousedown", "focus", "keydown", "touchstart"].forEach(ev => sel.on[ev] && sel.on[ev]());
+  t("…then filled exactly once, whichever way it is opened", fills === 1);
+  t("…and the current choice is kept", sel.value === "X");
+  t("the lead, add-staff and venue lists are filled on opening",
+    has("return _lazySelect(sel,()=>{if(ph)sel.removeChild(ph);") && has("_lazySelect(addStaffSel,()=>staff.forEach(s=>{ // v187")
+    && has("_lazySelect(addSel,()=>avail.forEach(n=>addSel.appendChild(h(\"option\",{value:n},n)))); // v187"));
+  const dateClick = grab('        onClick:e=>{if(a.di.includes(di))a.di=a.di.filter(x=>x!==di);', '"none";}', "date click");
+  t("a date click repaints its own button, not the whole table", !/rebuildAdminPreserveScroll/.test(dateClick) && /saveAll\(\)/.test(dateClick) && /e\.currentTarget/.test(dateClick));
+  t("…and keeps dates in date order (8 before 10)", /a\.di\.sort\(\(x,y\)=>x-y\)/.test(dateClick));
+  t("the Activities calendar indexes per-date entries once per draw", has('const perDateCount=_pdCount[di+"\\u0001"+a.n]||0; // v187') && !has('Object.entries(allocDateOverrides).filter(([k,v])=>k.startsWith(di+"|")&&v===a.n)'));
+  // The staff model gives the same answer from the indexed keys as from its own lookup.
+  const M = [grab("function actStaffCellModel(a,di,keys){", "\r\n}", "actStaffCellModel"), grab("function isSplitAct(a){", "}", "isSplitAct"),
+    grab("function saKeysForDate(di){", "\r\n}", "saKeysForDate"), grab("function saGet(key){", "}", "saGet"), grab("function saCode(key){", "}", "saCode")].join("\n");
+  const sa = { "4|TCH": { act: "Hike", role: "lead" }, "4|AAA|A": { act: "Hike" }, "14|BBB": { act: "Hike" }, "40|CCC": { act: "Hike" } };
+  const X = new Function("sa", `function saRole(k){const v=sa[k];return v&&v.role||"support";}\n${M}\nreturn actStaffCellModel;`)(sa);
+  const hike = { n: "Hike", sess: "A+B", sessA: "Hike", sessB: "Hike", lead: "TCH" };
+  const own = X(hike, 4), idx = {}; Object.keys(sa).forEach(k => { const d = k.slice(0, k.indexOf("|")); (idx[d] = idx[d] || []).push(k); });
+  t("…and its staff from keys indexed by date (4 is not 14 or 40)", JSON.stringify(X(hike, 4, idx[4] || [])) === JSON.stringify(own) && own.total === 2, JSON.stringify(own.staff));
+  const actsSrc = grab("function renderAdminActs(", "\r\nfunction ", "renderAdminActs");
+  const leadLine = (actsSrc.match(/const ls=_staffCodeSelect\(a\.lead,[^\n]*/) || [""])[0];
+  t("picking a lead saves and fills the calendar without rebuilding the table", /syncRosterToCalendar\(\)/.test(leadLine) && !/rebuildAdminPreserveScroll/.test(leadLine), leadLine);
+  t("adding or removing a staff tag is done in place", has("rosterTags.appendChild(_mkTag(val)); // v187: in place") && has("saveAll();ev.currentTarget.parentElement.remove();")
+    && !has("onClick:()=>{a.staff.splice(si,1);saveAll();rebuildAdminPreserveScroll();}"));
+  t("…and someone removed goes back into an already-opened \"+ add\" list", has("if(s&&addStaffSel.options.length>1&&![...addStaffSel.options].some(o=>o.value===sc))addStaffSel.appendChild("));
+  t("…and it uses the keys it is given", X(hike, 4, ["4|TCH"]).total === 1);
+  t("…using the index in the header and the cells", (src.match(/actStaffCellModel\(a,di,_saKeys\[di\]\|\|\[\]\)/g) || []).length === 2);
+}
+
 // ── summary ──────────────────────────────────────────────────────────────────
 (async () => {
   try { await p0Tests(); }
@@ -3494,6 +3538,8 @@ async function v186Tests() {
   catch (e) { fail++; failures.push("v184 → the tests threw: " + e.message); console.log("  FAIL  the v184 tests threw — " + (e.stack || e)); }
   try { v185Tests(); }
   catch (e) { fail++; failures.push("v185 → the tests threw: " + e.message); console.log("  FAIL  the v185 tests threw — " + (e.stack || e)); }
+  try { v187Tests(); }
+  catch (e) { fail++; failures.push("v187 → the tests threw: " + e.message); console.log("  FAIL  the v187 tests threw — " + (e.stack || e)); }
   try { await v186Tests(); }
   catch (e) { fail++; failures.push("v186 → the tests threw: " + e.message); console.log("  FAIL  the v186 tests threw — " + (e.stack || e)); }
   try { await blockTests(); }
