@@ -13,7 +13,7 @@
 // banner on every screen. After a reload into a current copy the list is shown, not lost.
 (function(W){
   'use strict';
-  var V=187;                                    // = CURRENT_VERSION without the "v" (lex-tests checks)
+  var V=188;                                    // = CURRENT_VERSION without the "v" (lex-tests checks)
   var JKEY='lex12-blockedwrites',MAXJ=300;
   var AUDIT=/\/rest\/v1\/(lex_log|lex_signins)(\?|$)/;   // the database records the version, never refuses
   var NOISE=/-(presence|appversion|synctest)/;           // lex_data keys that are nobody's edits
@@ -1101,7 +1101,7 @@ function buildExcelFilterPopup(opts){
 //   SYSTEM_YEAR_LABEL = "2026-27"
 //   PLANNING_YEAR_MODE = true  (shows yellow "Planning Year — not yet active" banner)
 //   LS_PREFIX = "lex12-"
-const CURRENT_VERSION = 'v187';
+const CURRENT_VERSION = 'v188';
 const DEBUG=false; // v121: gate verbose logs; console.error/warn stay live
 function dlog(){ if(DEBUG){ try{ console.log.apply(console,arguments); }catch(_){} } }
 // ── Admin allow-list (v109) ───────────────────────────────
@@ -1491,15 +1491,25 @@ function _formSlot(half){return _formHalves().indexOf(half)===1?"s2":"s1";}
 // "first half / second half" without hardcoding S1/S2. No-op for summer (returns S1/S2).
 function _h1(){return _formHalves()[0]||"S1";}
 function _h2(){return _formHalves()[1]||"S2";}
+// v188: remembered until the dates change. It is called from 47 places, several inside loops
+// over every pupil, and each call re-sorted all dates (parsing each date string again):
+// parseDateDmy was the top cost of opening Allocate → Results & Overrides on a school laptop.
+// A copy is returned, so a caller that sorts or reverses it cannot disturb the next one. The
+// remembered order is kept on the function itself, so it stays one self-contained function.
 function sortedDateIndices(){
-  return dates.map((d,i)=>i).sort((a,b)=>{
-    const pa=parseDateDmy(dates[a]&&dates[a].full);
-    const pb=parseDateDmy(dates[b]&&dates[b].full);
-    if(pa[0]!==pb[0])return pa[0]-pb[0];
-    if(pa[1]!==pb[1])return pa[1]-pb[1];
-    if(pa[2]!==pb[2])return pa[2]-pb[2];
-    return a-b; // stable
-  });
+  const key=dates.length+"\u0001"+dates.map(d=>d&&d.full).join("\u0001"),f=sortedDateIndices;
+  if(key!==f._key){
+    f._val=dates.map((d,i)=>i).sort((a,b)=>{
+      const pa=parseDateDmy(dates[a]&&dates[a].full);
+      const pb=parseDateDmy(dates[b]&&dates[b].full);
+      if(pa[0]!==pb[0])return pa[0]-pb[0];
+      if(pa[1]!==pb[1])return pa[1]-pb[1];
+      if(pa[2]!==pb[2])return pa[2]-pb[2];
+      return a-b; // stable
+    });
+    f._key=key;
+  }
+  return f._val.slice();
 }
 // v72 / C3: one-time chronological sort of dates[] with full di-remap.
 // Runs once per system (marker key <prefix>-sortmigration-v72). After it
@@ -2915,6 +2925,47 @@ function _attMergeDelta(rows){
 }
 
 // Write or update one per-date override. Pass activity="" to delete.
+// v188: many per-date overrides in a few requests. Bulk Assign, the per-date import and "Clear
+// all" sent one request per pupil per date, all at the same moment. A year group across every
+// date is ~1,400 simultaneous requests, which overwhelmed the connection and timed out (3 Dec).
+// Sets go 500 rows to a request, as the same upsert dateOvrUpsert makes. Clears go one request
+// per date, 100 addresses at a time. Returns one true/false per row, in the order given.
+async function dateOvrWriteMany(rows){
+  const ok=rows.map(()=>false);
+  if(!supaClient||!rows.length)return ok;
+  const hdr={"apikey":supaClient.key,"Authorization":"Bearer "+supaClient.key};
+  const sets=[],dels={};
+  rows.forEach((r,i)=>{if(r.activity)sets.push(i);else (dels[r.di]=dels[r.di]||[]).push(i);});
+  const now=new Date().toISOString();let pendingChanged=false;
+  for(let s=0;s<sets.length;s+=500){
+    const idx=sets.slice(s,s+500);
+    try{
+      const res=await fetch(`${supaClient.url}/rest/v1/lex_date_overrides`,{method:"POST",
+        headers:Object.assign({"Content-Type":"application/json","Prefer":"resolution=merge-duplicates"},hdr),
+        body:JSON.stringify(idx.map(i=>({di:rows[i].di,email:rows[i].email,activity:rows[i].activity,pfx:PFX,updated_at:now})))});
+      if(!res.ok){console.error("dateOvrWriteMany HTTP",res.status,await res.text().catch(()=>""));continue;}
+      _markSupaWrite();
+      idx.forEach(i=>{ok[i]=true;
+        // as dateOvrUpsert: a confirmed write supersedes a queued delete for the same key
+        const k=rows[i].di+"|"+normEmail(rows[i].email);
+        if(typeof _pendingOvrDel!=="undefined"&&_pendingOvrDel[k]){delete _pendingOvrDel[k];pendingChanged=true;}});
+    }catch(e){console.error("dateOvrWriteMany error",e.message||e);}
+  }
+  if(pendingChanged)_savePendingOvrDel();
+  for(const di of Object.keys(dels)){
+    const idx=dels[di];
+    for(let s=0;s<idx.length;s+=100){
+      const part=idx.slice(s,s+100);
+      const list=part.map(i=>'"'+String(rows[i].email).replace(/"/g,"")+'"').join(",");
+      try{
+        const res=await fetch(`${supaClient.url}/rest/v1/lex_date_overrides?di=eq.${di}&pfx=eq.${PFX}&email=in.(${encodeURIComponent(list)})`,{method:"DELETE",headers:hdr});
+        if(!res.ok){console.error("dateOvrWriteMany delete HTTP",res.status);continue;}
+        _markSupaWrite();part.forEach(i=>{ok[i]=true;});
+      }catch(e){console.error("dateOvrWriteMany delete error",e.message||e);}
+    }
+  }
+  return ok;
+}
 async function dateOvrUpsert(di,email,activity){
   if(!supaClient)return false;
   try{
@@ -7376,7 +7427,8 @@ function renderAllocPaste(el){
     logAction("OVERRIDE_DATE","Bulk: "+yg+" × "+selectedDates.length+" dates → "+(isClear?"CLEARED":act)+" ("+writes.length+" overrides)");
     toast((isClear?"Clearing ":"Saving ")+writes.length+" overrides…");
     // Fire all writes in parallel — Supabase REST handles concurrent writes fine
-    Promise.all(writes.map(w=>dateOvrUpsert(w.di,w.email,isClear?"":act).then(ok=>{if(ok)_touchedOvrKeys.delete(w.key);return ok;}))).then(results=>{
+    dateOvrWriteMany(writes.map(w=>({di:w.di,email:w.email,activity:isClear?"":act}))).then(results=>{ // v188: batched
+      results.forEach((ok,i)=>{if(ok)_touchedOvrKeys.delete(writes[i].key);});
       const failed=results.filter(r=>!r).length;
       if(failed===0){
         toast(isClear?(writes.length+" override"+(writes.length===1?"":"s")+" cleared ✓")
@@ -7516,8 +7568,8 @@ function renderAllocPaste(el){
       saveLocal();_lastUserActivity=Date.now();_autosnapDirty=true;
       logAction("OVERRIDE_DATE","Import: "+writes.length+" set, "+clears.length+" cleared across "+dateCols.length+" dates");
       toast("Saving "+all.length+" override(s)…");
-      Promise.all(all.map(w=>dateOvrUpsert(w.di,w.email,w.act===null?"":w.act)
-        .then(ok=>{if(ok)_touchedOvrKeys.delete(w.key);return ok;}))).then(res=>{
+      dateOvrWriteMany(all.map(w=>({di:w.di,email:w.email,activity:w.act===null?"":w.act}))).then(res=>{ // v188: batched
+        res.forEach((ok,i)=>{if(ok)_touchedOvrKeys.delete(all[i].key);});
         const failed=res.filter(r=>!r).length;
         if(failed===0){toast(all.length+" override(s) saved \u2713");
           if(syncStatus==="error"){syncStatus="online";updateSyncBadge();}}
@@ -8594,7 +8646,7 @@ function renderResultsByDate(el){
         const dateCounts={};rows.forEach(r=>{const v=cachedAlloc(r.ne,di)||"—";dateCounts[v]=(dateCounts[v]||0)+1;});
         const cur=window._bdFilter["date_"+di];
         const popup=buildExcelFilterPopup({
-          values:dateVals,counts:dateCounts,
+          values:[...new Set(rows.map(r=>cachedAlloc(r.ne,di)||"—"))].sort(),counts:dateCounts, // v188: current values
           selected:cur||null,anchor:thEl,
           onChange:(newSel)=>{
             if(newSel===null)delete window._bdFilter["date_"+di];
@@ -8612,6 +8664,8 @@ function renderResultsByDate(el){
   t.appendChild(h("thead",null,hr));
   const tb=h("tbody",null);
   const allActNames=[...new Set([...acts.map(a=>a.n),...Array.from(SPECIAL_ALLOCS)])].sort();
+  // v188: sorted once per draw (it was re-sorted for every pupil on every date).
+  const _bdActsSorted=[...acts].sort((a2,b2)=>a2.n.localeCompare(b2.n));
 
   rows.forEach(r=>{
     const tr=h("tr",null);
@@ -8623,7 +8677,8 @@ function renderResultsByDate(el){
     tr.appendChild(h("td",{style:{fontSize:"11px",textAlign:"center"}},r.house||"—"));
     tr.appendChild(h("td",{style:{fontSize:"11px",textAlign:"center",fontFamily:"var(--mono)"}},r.tutor||"—"));
 
-    _bdDis.forEach(di=>{ const d=dates[di];
+    // v188: one builder per cell, so a change can redraw just that cell.
+    const _bdCell=di=>{ const d=dates[di];
       const dateHalf=d.half||"S1";
       // Use effective allocation (which respects per-date and half-term overrides correctly)
       // No fallback to S1/S2 for other half-terms — they are independent allocation periods
@@ -8637,7 +8692,6 @@ function renderResultsByDate(el){
       const isSpecial=SPECIAL_ALLOCS.has(displayAct);
 
       // Build date-specific act list: all activities + special allocs + designations
-      const dateActNames=[...acts.map(a=>a.n),...Array.from(SPECIAL_ALLOCS)];
       const isUnassignedDate=dateOverride==="__UNASSIGNED__";
       const sel=h("select",{style:{width:"120px",fontSize:"10px",fontWeight:500,
         color:isUnassignedDate?"var(--red)":isSpecial?"var(--purple)":displayAct==="—"?"var(--text3)":gc(displayAct),
@@ -8656,6 +8710,14 @@ function renderResultsByDate(el){
           // v66: if this change clears the override, journal it so a failed
           // delete is retried rather than silently resurrected on refresh.
           if(val==="CLEAR__"||!val)_queueOvrDelete(pdKey);
+          // v188: update this cell and the counts now, in place. Redrawing the page for one
+          // change took ~5.6 s on a school laptop (73,000 elements), and it waited for the
+          // network first.
+          {const oldAct=cachedAlloc(r.ne,di),newAct=getEffectiveAllocOnDate(r.ne,di,engMapBD)||null;
+            if(oldAct){const k=oldAct+"|"+di;countPerActBD[k]=Math.max(0,(countPerActBD[k]||1)-1);}
+            if(newAct){const k=newAct+"|"+di;countPerActBD[k]=(countPerActBD[k]||0)+1;}
+            _allocGrid[r.ne+"|"+di]=newAct;
+            const td=sel.parentElement;if(td)td.replaceWith(_bdCell(di));}
           saveLocal();
           logAction("OVERRIDE_DATE",pdKey+": "+(prev||"—")+" → "+(val==="CLEAR__"||!val?"cleared":val));
           _lastUserActivity=Date.now();
@@ -8679,22 +8741,17 @@ function renderResultsByDate(el){
           } else {
             _touchedOvrKeys.delete(pdKey);
           }
-          // Re-render to update visual feedback (colours, counts, other columns)
-          const m=document.querySelector(".main");if(m){
-            const inner=m.querySelector(".scroll-table");
-            const sy=inner?inner.scrollTop:0;
-            const wy=window.scrollY;
-            m.innerHTML="";renderAlloc(m);
-            requestAnimationFrame(()=>{window.scrollTo(0,wy);const inner2=m.querySelector(".scroll-table");if(inner2)inner2.scrollTop=sy;});
-          }
+          // (v188: the cell was redrawn above; the page is not rebuilt.)
         }});
       // Default option
       sel.appendChild(h("option",{value:""},isUnassignedDate?"— Unassigned —":displayAct+(isOverride&&!isUnassignedDate?" (override)":"")));
+      // v188: everything below is added when the dropdown is first opened (see _lazySelect).
+      _lazySelect(sel,()=>{
       // Unassigned at top
       const uO=h("option",{value:"__UNASSIGNED__"},"— Unassigned —");uO.style.color="var(--red)";uO.style.fontWeight="600";sel.appendChild(uO);
       const divU=document.createElement("option");divU.disabled=true;divU.textContent="────────────────";sel.appendChild(divU);
       // Capacity counts — computed once at top of renderResultsByDate, reused for all rows
-      const dateActsSorted=[...acts].sort((a2,b2)=>a2.n.localeCompare(b2.n));
+      const dateActsSorted=_bdActsSorted;
       dateActsSorted.forEach(a2=>{
         const count=countPerActBD[a2.n+"|"+di]||0;
         const cap=a2.cap||0;
@@ -8715,8 +8772,10 @@ function renderResultsByDate(el){
         const fallback=hoVal&&hoVal!=="__UNASSIGNED__"?hoVal:(engVal||"—");
         sel.appendChild(h("option",{value:"CLEAR__"},"← Clear override (restore "+fallback+")"));
       }
-      tr.appendChild(h("td",{style:{background:isOverride?"var(--purple-soft)":"",padding:"3px 4px"}},sel));
-    });
+      }); // v188: end of the lazily built options
+      return h("td",{style:{background:isOverride?"var(--purple-soft)":"",padding:"3px 4px"}},sel);
+    };
+    _bdDis.forEach(di=>tr.appendChild(_bdCell(di))); // v188
     tb.appendChild(tr);
   });
   t.appendChild(tb);tw.appendChild(t);wrap.appendChild(tw);el.appendChild(wrap);
@@ -15386,7 +15445,8 @@ function renderAdminNewTerm(el){
     _lastUserActivity=Date.now();_autosnapDirty=true;
     logAction("OVERRIDE_DATE","Cleared ALL date overrides ("+keys.length+")");
     toast("Clearing "+keys.length+" overrides…");
-    Promise.all(keys.map(k=>{const _p=k.split("|");return dateOvrUpsert(parseInt(_p[0],10),_p.slice(1).join("|"),"").then(ok=>{if(ok)_touchedOvrKeys.delete(k);return ok;});})).then(res=>{
+    dateOvrWriteMany(keys.map(k=>{const _p=k.split("|");return {di:parseInt(_p[0],10),email:_p.slice(1).join("|"),activity:""};})).then(res=>{ // v188: batched
+      res.forEach((ok,i)=>{if(ok)_touchedOvrKeys.delete(keys[i]);});
       const failed=res.filter(r=>!r).length;
       if(failed===0){toast(keys.length+" date override"+(keys.length===1?"":"s")+" cleared ✓");if(syncStatus==="error"){syncStatus="online";updateSyncBadge();}}
       else{toast(failed+" of "+keys.length+" deletes failed — check connection","err");syncStatus="error";updateSyncBadge();}

@@ -3514,6 +3514,66 @@ function v187Tests() {
   t("…using the index in the header and the cells", (src.match(/actStaffCellModel\(a,di,_saKeys\[di\]\|\|\[\]\)/g) || []).length === 2);
 }
 
+// ════════════════════════════════════════════════════════════════════════════
+// v188: Allocate → Results by Date, bulk per-date writes, sorted dates. Invented data only.
+async function v188Tests() {
+  S("v188 — Results by Date and bulk per-date overrides: fast, and in few requests");
+  // sortedDateIndices remembers its order until the dates change, and hands out copies.
+  const SD = new Function("D", "var dates=D;\n" + grab("function parseDateDmy(", "\r\n}", "parseDateDmy") + "\n" +
+    grab("function sortedDateIndices(){", "\r\n}", "sortedDateIndices") + "\nreturn {sortedDateIndices};");
+  const dts = [{ full: "10/10/2026" }, { full: "12/09/2026" }, { full: "03/10/2026" }];
+  const W = SD(dts);
+  t("dates come back in date order", JSON.stringify(W.sortedDateIndices()) === "[1,2,0]");
+  const first = W.sortedDateIndices(); first.reverse();
+  t("…as a copy: a caller reversing it does not disturb the next call", JSON.stringify(W.sortedDateIndices()) === "[1,2,0]");
+  dts.push({ full: "05/09/2026" });
+  t("…and the order is worked out again when a date is added", JSON.stringify(W.sortedDateIndices()) === "[3,1,2,0]");
+  dts[3].full = "05/12/2026";
+  t("…or when a date changes", JSON.stringify(W.sortedDateIndices()) === "[1,2,0,3]");
+
+  // Batched per-date writes.
+  const WM = (fail) => {
+    const calls = [];
+    const fetch = async (url, o) => { calls.push({ url, method: o.method, body: o.body ? JSON.parse(o.body) : null });
+      const bad = fail && fail(calls.length, url, o); return { ok: !bad, status: bad ? 500 : 201, text: async () => "" }; };
+    const env = { pend: { "2|ada@x.com": 1, "9|zed@x.com": 1 }, saved: 0 };
+    const f = new Function("fetch", "env", `const supaClient={url:"https://db.test",key:"k"},PFX="lex12";
+      const _pendingOvrDel=env.pend;function _savePendingOvrDel(){env.saved++;} function _markSupaWrite(){} const console={error(){}};
+      function normEmail(e){return String(e||"").trim().toLowerCase();}
+      ${grab("async function dateOvrWriteMany(rows){", "\r\n}", "dateOvrWriteMany")}
+      return dateOvrWriteMany;`)(fetch, env);
+    return { f, calls, env };
+  };
+  let M = WM();
+  const rows = []; for (let i = 0; i < 1430; i++) rows.push({ di: i % 22, email: "p" + i + "@x.com", activity: "Out of school" });
+  let ok = await M.f(rows);
+  t("a year group across every date (1,430 rows) goes in 3 requests, not 1,430", M.calls.length === 3 && M.calls.every(c => c.method === "POST"), M.calls.length);
+  t("…500, 500 and 430 rows, each a full override row", M.calls.map(c => c.body.length).join() === "500,500,430" && M.calls[0].body[0].pfx === "lex12" && M.calls[0].body[0].activity === "Out of school");
+  t("…and every row reports success", ok.length === 1430 && ok.every(Boolean));
+  M = WM();
+  ok = await M.f([{ di: 2, email: "ada@x.com", activity: "Golf" }, { di: 3, email: "bo@x.com", activity: "" }, { di: 3, email: "cy@x.com", activity: "" }, { di: 4, email: "dee@x.com", activity: "" }]);
+  const dels = M.calls.filter(c => c.method === "DELETE");
+  t("clears go one request per date, naming each address", dels.length === 2 && /di=eq\.3/.test(dels[0].url) && decodeURIComponent(dels[0].url).includes('email=in.("bo@x.com","cy@x.com")'), dels.map(c => decodeURIComponent(c.url)).join(" | "));
+  t("…only this school's rows (pfx)", dels.every(c => /pfx=eq\.lex12/.test(c.url)));
+  t("a write clears that key's queued delete, saved once", !("2|ada@x.com" in M.env.pend) && ("9|zed@x.com" in M.env.pend) && M.env.saved === 1);
+  t("results line up with the rows given", ok.join() === "true,true,true,true");
+  M = WM((n, url, o) => o.method === "POST" && n === 2);
+  ok = await M.f(rows.slice(0, 1200));
+  t("a failed request marks only its own rows as failed", ok.slice(0, 500).every(Boolean) && ok.slice(500, 1000).every(x => !x) && ok.slice(1000).every(Boolean));
+  t("Bulk Assign, the per-date import and Clear all use it; none fires one request per row",
+    has("dateOvrWriteMany(writes.map(w=>({di:w.di,email:w.email,activity:isClear?\"\":act}))).then(results=>{ // v188: batched")
+    && has("dateOvrWriteMany(all.map(w=>({di:w.di,email:w.email,activity:w.act===null?\"\":w.act}))).then(res=>{ // v188: batched")
+    && has("dateOvrWriteMany(keys.map(k=>{") && !/Promise\.all\([a-z]+\.map\([^)]*dateOvrUpsert/.test(src));
+  // Results by Date: lazy dropdowns, sort once, change in place.
+  const bd = grab("function renderResultsByDate(el){", "\r\nfunction ", "renderResultsByDate");
+  t("Results by Date fills each dropdown only when opened", /_lazySelect\(sel,\(\)=>\{\r\n      \/\/ Unassigned at top/.test(bd));
+  t("…sorts the activities once per draw, not per cell", bd.includes("const _bdActsSorted=[...acts].sort(") && bd.includes("const dateActsSorted=_bdActsSorted;") && !/const dateActsSorted=\[\.\.\.acts\]\.sort/.test(bd));
+  const onCh = bd.slice(bd.indexOf("onChange:async e=>{"), bd.indexOf("// Default option"));
+  t("…a change redraws its own cell and the counts, not the page", /td\.replaceWith\(_bdCell\(di\)\)/.test(onCh) && /countPerActBD\[k\]=\(countPerActBD\[k\]\|\|0\)\+1/.test(onCh) && !/renderAlloc\(m\)/.test(onCh));
+  t("…before waiting for the network", onCh.indexOf("td.replaceWith(_bdCell(di))") < onCh.indexOf("await dateOvrUpsert"));
+  t("…and a column's filter list is worked out when it is opened", bd.includes('values:[...new Set(rows.map(r=>cachedAlloc(r.ne,di)||"—"))].sort(),counts:dateCounts, // v188'));
+}
+
 // ── summary ──────────────────────────────────────────────────────────────────
 (async () => {
   try { await p0Tests(); }
@@ -3540,6 +3600,8 @@ function v187Tests() {
   catch (e) { fail++; failures.push("v185 → the tests threw: " + e.message); console.log("  FAIL  the v185 tests threw — " + (e.stack || e)); }
   try { v187Tests(); }
   catch (e) { fail++; failures.push("v187 → the tests threw: " + e.message); console.log("  FAIL  the v187 tests threw — " + (e.stack || e)); }
+  try { await v188Tests(); }
+  catch (e) { fail++; failures.push("v188 → the tests threw: " + e.message); console.log("  FAIL  the v188 tests threw — " + (e.stack || e)); }
   try { await v186Tests(); }
   catch (e) { fail++; failures.push("v186 → the tests threw: " + e.message); console.log("  FAIL  the v186 tests threw — " + (e.stack || e)); }
   try { await blockTests(); }
