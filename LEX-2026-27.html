@@ -13,7 +13,7 @@
 // banner on every screen. After a reload into a current copy the list is shown, not lost.
 (function(W){
   'use strict';
-  var V=188;                                    // = CURRENT_VERSION without the "v" (lex-tests checks)
+  var V=189;                                    // = CURRENT_VERSION without the "v" (lex-tests checks)
   var JKEY='lex12-blockedwrites',MAXJ=300;
   var AUDIT=/\/rest\/v1\/(lex_log|lex_signins)(\?|$)/;   // the database records the version, never refuses
   var NOISE=/-(presence|appversion|synctest)/;           // lex_data keys that are nobody's edits
@@ -1101,7 +1101,7 @@ function buildExcelFilterPopup(opts){
 //   SYSTEM_YEAR_LABEL = "2026-27"
 //   PLANNING_YEAR_MODE = true  (shows yellow "Planning Year — not yet active" banner)
 //   LS_PREFIX = "lex12-"
-const CURRENT_VERSION = 'v188';
+const CURRENT_VERSION = 'v189';
 const DEBUG=false; // v121: gate verbose logs; console.error/warn stay live
 function dlog(){ if(DEBUG){ try{ console.log.apply(console,arguments); }catch(_){} } }
 // ── Admin allow-list (v109) ───────────────────────────────
@@ -1480,9 +1480,19 @@ function _formTimestampMs(s){
 // (Summer) now, A1/A2 (Autumn) / Sp1/Sp2 (Spring) once dates are relabelled.
 // _formHalves() = the (≤ 2) standard half codes present in the loaded dates, in date
 // order, excluding LEX Week. _formSlot() maps a half to its form slot by position.
+// v189: the term the form responses and the engine are for, chosen on Paste Responses / Run
+// Allocation and kept in allocOverrides._term (synced and version-checked with the overrides).
+// Without it LEX always took the first two half-terms in the date list, so Spring could never
+// be allocated: Spring responses would have been run as Autumn 1 and 2. Only a term chosen by
+// a person counts — never one guessed from today's date, which would let a silent re-run
+// allocate Spring from Autumn's responses. Not set = the old behaviour (the year's first term).
+function allocTerm(){
+  const t=allocOverrides&&allocOverrides._term;
+  return (typeof t==="string"&&t!=="LEX Week"&&_termsPresent().includes(t))?t:null;
+}
 function _formHalves(){
-  const order=[];const seen=new Set();
-  sortedDateIndices().forEach(di=>{const hv=(dates[di]&&dates[di].half)||"S1";if(hv!=="LEX Week"&&!seen.has(hv)){seen.add(hv);order.push(hv);}});
+  const order=[];const seen=new Set();const t=allocTerm();
+  sortedDateIndices().forEach(di=>{const hv=(dates[di]&&dates[di].half)||"S1";if(hv!=="LEX Week"&&!seen.has(hv)&&(!t||_termOfHalf(hv)===t)){seen.add(hv);order.push(hv);}});
   return order.slice(0,2);
 }
 function _formSlot(half){return _formHalves().indexOf(half)===1?"s2":"s1";}
@@ -2627,7 +2637,7 @@ function _describeBlobPath(k,path){
   (path||[]).forEach(p=>{
     if(p&&typeof p==="object"){const it=p.item||{};parts.push(it.n||it.name||((it.forename||"")+" "+(it.surname||"")).trim()||it.email||String(p.id));}
     else if(typeof p==="number")parts.push(k==="dates"&&dates[p]?(dates[p].label||"date "+(p+1)):"#"+(p+1));
-    else parts.push(p==="_reason"?"reasons":String(p));
+    else parts.push(p==="_reason"?"reasons":p==="_term"?"term being allocated":String(p));
   });
   return parts.join(" › ");
 }
@@ -7022,6 +7032,7 @@ function renderAlloc(el){
 }
 
 function renderAllocPaste(el){
+  el.appendChild(_allocTermCard());   // v189
   // Mode toggle
   const modeCard=h("div",{className:"card card-pad mb-16"});
   modeCard.appendChild(h("div",{style:{fontWeight:600,fontSize:"12px",marginBottom:"8px"}},"Form format"));
@@ -7101,7 +7112,8 @@ function renderAllocPaste(el){
       (_lk.pending?" "+_lk.pending+" need linking — see below.":""));saveAll();
     const main=document.querySelector(".main");if(main){main.innerHTML="";renderAlloc(main);}
   }},"Parse & Merge"),
-  h("button",{className:"btn btn-ghost",onClick:async()=>{if(!(await snapshotBeforeAction("clearing all form responses")))return;formData=[];toast("Form data cleared");
+  h("button",{className:"btn btn-ghost",onClick:async()=>{if(!(await snapshotBeforeAction("clearing all form responses")))return;formData=[];
+    _allowEmptySave("formdata");saveAll();toast("Form data cleared");
     const main=document.querySelector(".main");if(main){main.innerHTML="";renderAlloc(main);}
   }},"Clear All Responses")
   ));
@@ -7802,6 +7814,7 @@ function renderAllocHistory(el){
 }
 
 function renderAllocRun(el){
+  el.appendChild(_allocTermCard());   // v189
   // Explanation of algorithm
   const explCard=h("div",{className:"card card-pad mb-16"});
   explCard.appendChild(h("div",{style:{fontWeight:600,fontSize:"13px",marginBottom:"8px"}},"Allocation Priority Rules"));
@@ -7850,7 +7863,10 @@ function renderAllocRun(el){
       const main=document.querySelector(".main");if(main){main.innerHTML="";renderAlloc(main);}
     }},"💾 Save Results as History"));
   }
-  controls.appendChild(h("button",{className:"btn btn-ghost",onClick:()=>{allocRes=null;allocLog=[];waitingList={};
+  controls.appendChild(h("button",{className:"btn btn-ghost",onClick:()=>{
+    // v189: clears this term's results only — another term's are what its registers read.
+    const _fh=_formHalves();allocRes=(allocRes||[]).filter(r=>r&&!_fh.includes(r.half));if(!allocRes.length)allocRes=null;
+    allocLog=[];waitingList={};
     const main=document.querySelector(".main");if(main){main.innerHTML="";renderAlloc(main);}
   }},"Clear Results"));
   el.appendChild(controls);
@@ -9811,6 +9827,10 @@ function runAllocEngineV12(){
   }catch(_){}
   const allRes=[];
   waitingList={};
+  // v189: results for half-terms outside this run are kept, not replaced. Before v189 a run
+  // replaced every result, which was harmless only while one term was ever allocated.
+  const _runHalves=_formHalves();
+  const _keptRes=(Array.isArray(allocRes)?allocRes:[]).filter(r=>r&&!_runHalves.includes(r.half));
 
   // Step 0: Build fuzzy name map for all form choices
   const nameFixLog=[];
@@ -9827,7 +9847,7 @@ function runAllocEngineV12(){
     return null; // truly not found
   }
 
-  _formHalves().forEach(half=>{ // v116: loop the term’s actual halves (S1/S2 now; A1/A2 once Autumn dates are relabelled)
+  _runHalves.forEach(half=>{ // v116: loop the term’s actual halves (S1/S2 now; A1/A2 once Autumn dates are relabelled)
     const halfLbl=halfLabel(half);
     log.push("═══════════════════════════════════════════");
     log.push("ALLOCATING: "+halfLbl+" ("+formData.length+" pupils)");
@@ -9878,8 +9898,10 @@ function runAllocEngineV12(){
     // current pupil — and from this run's result for the other half alone, which could not see
     // per-date moves or overrides: pupils who did Bake-Off by per-date entry in Autumn 1 looked
     // like they had their 3rd choice and were boosted for Bake-Off in Autumn 2.
+    // v189: placements from half-terms this run does not allocate (Autumn, once Spring is being
+    // allocated) come from the stored results, so the repeat rule still sees what pupils did.
     const _runEng={};
-    allRes.forEach(r=>{if(r.alloc&&r.alloc!=="__UNASSIGNED__")_runEng[normEmail(r.email)+"|"+r.half]=r.alloc;});
+    _keptRes.concat(allRes).forEach(r=>{if(r.alloc&&r.alloc!=="__UNASSIGNED__")_runEng[normEmail(r.email)+"|"+r.half]=r.alloc;});
     const remaining=_uniqueFd.filter(p=>!overriddenEmails.has(normEmail(p.email))).map(p=>{
       const _ts=_formTimestampMs(p.timestamp);
       const tsScore=_ts==null?Number.MAX_SAFE_INTEGER:_ts;   // v167: unreadable sorts last, never first
@@ -10061,16 +10083,70 @@ function runAllocEngineV12(){
     log.push("");
   });
 
-  allocRes=allRes;
+  allocRes=_keptRes.length?_keptRes.concat(allRes):allRes;   // v189
   allocLog=log;
   const s1tot=allRes.filter(r=>r.half===_h1()&&r.alloc).length;
   const s2tot=allRes.filter(r=>r.half===_h2()&&r.alloc).length;
   // v177: with how many half-term overrides it ran — a run on a short copy stands out in the shared log.
-  const _ovrUsed=Object.keys(allocOverrides).filter(k=>k!=="_reason").reduce((n,k)=>n+Object.keys(allocOverrides[k]||{}).length,0);
+  const _ovrUsed=Object.keys(allocOverrides).filter(k=>k.charAt(0)!=="_").reduce((n,k)=>n+Object.keys(allocOverrides[k]||{}).length,0);
   logAction("ALLOCATION_RUN","S1: "+s1tot+" allocated, S2: "+s2tot+" allocated; using "+_ovrUsed+" half-term overrides and "+formData.length+" form responses");
   saveAll();
 }
 
+// v178's save guard refuses to write an empty value over a key the cloud has had something in.
+// That protects against a half-loaded page; a person clearing something on purpose says so
+// here. Without it "Clear All Responses" never reached the cloud: the guard banner came up and
+// the old responses came back on the next load.
+function _allowEmptySave(k){
+  _loadedNonEmpty[k]=false;delete _saveGuardBlocked[k];
+  try{_updateSaveGuardBanner();}catch(_){}
+}
+// v189: "Term to allocate". Switching term keeps a copy of the current responses (a cloud
+// snapshot and a downloaded file), then starts the new term's with none. Every result,
+// override and per-date entry for the old term stays as it is: its registers still read them.
+function _allocTermCard(){
+  const card=h("div",{className:"card card-pad mb-16"});
+  const terms=_termsPresent().filter(t=>t!=="LEX Week");
+  const cur=allocTerm()||_termOfHalf(_formHalves()[0]||"")||terms[0]||"";
+  const halves=_formHalves();
+  card.appendChild(h("div",{style:{fontWeight:600,fontSize:"12px",marginBottom:"6px"}},"Term to allocate"));
+  card.appendChild(h("div",{style:{fontSize:"12px",color:"var(--text2)",marginBottom:"8px",lineHeight:1.5}},
+    "Responses and allocation runs are for "+(cur||"—")+(halves.length?" ("+halves.map(halfLabel).join(" and ")+")":"")+". "+
+    formData.length+" response"+(formData.length===1?"":"s")+" loaded."));
+  const row=h("div",{className:"flex",style:{gap:"8px",flexWrap:"wrap"}});
+  terms.forEach(t=>row.appendChild(h("button",{className:"btn "+(t===cur?"btn-primary":"btn-ghost"),disabled:t===cur,
+    onClick:()=>switchAllocTerm(t)},t)));
+  card.appendChild(row);
+  card.appendChild(h("p",{style:{fontSize:"11px",color:"var(--text3)",marginTop:"8px",lineHeight:1.5}},
+    "Switching keeps every result, override and per-date entry for the other terms. The current responses are saved "+
+    "(a cloud restore point and a downloaded file) and then cleared, ready for the new term's."));
+  return card;
+}
+async function switchAllocTerm(term){
+  if(!term||term===allocTerm()||!_termsPresent().includes(term))return false;
+  const was=allocTerm()||_termOfHalf(_formHalves()[0]||"")||"";
+  const n=formData.length;
+  if(!confirm("Allocate "+term+" from now on?\n\n"+
+    (n?"The "+n+" "+was+" form response"+(n===1?"":"s")+" will be saved (a cloud restore point and a downloaded file), then cleared so "+term+"'s can be pasted.\n\n":"")+
+    "Results, overrides and per-date entries for "+(was||"other terms")+" are kept."))return false;
+  if(n){
+    if(!(await snapshotBeforeAction("switching the allocation term to "+term)))return false;
+    try{
+      const blob=new Blob([JSON.stringify({term:was,halves:_formHalves(),savedAt:new Date().toISOString(),formData},null,1)],{type:"application/json"});
+      const a=h("a",{href:URL.createObjectURL(blob),download:"LEX_"+SYSTEM_YEAR_LABEL+"_"+(was||"term")+"_form_responses_"+new Date().toISOString().slice(0,10)+".json"});
+      document.body.appendChild(a);a.click();a.remove();
+    }catch(e){console.error("responses download failed",e);
+      if(!confirm("The responses file could not be downloaded. The cloud restore point still holds them.\n\nOK: switch anyway.\nCancel: stop (nothing has changed)."))return false;}
+    formData=[];_allowEmptySave("formdata");
+  }
+  allocOverrides._term=term;
+  allocLog=[];waitingList={};
+  saveAll();
+  logAction("ALLOC_TERM","Allocation term set to "+term+(n?" — "+n+" "+was+" responses saved and cleared":""));
+  toast("Now allocating "+term+(n?" — "+was+" responses saved":""));
+  const main=document.querySelector(".main");if(main){main.innerHTML="";renderAlloc(main);}
+  return true;
+}
 // Silent re-run triggered automatically when overrides change
 // Only runs if formData exists; debounced 800ms to batch rapid changes
 let _allocDbc=null;

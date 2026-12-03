@@ -963,6 +963,9 @@ var ENG_SRC = [
   grab("function parseDateDmy(", "\r\n}", "parseDateDmy"),
   grab("function _formTimestampMs(s){", "\r\n}", "_formTimestampMs"),
   grab("function sortedDateIndices(){", "\r\n}", "sortedDateIndices"),
+  grab("function _termOfHalf(half){", "\r\n", "_termOfHalf"),
+  grab("function _termsPresent(){", "\r\n}", "_termsPresent"),
+  grab("function allocTerm(){", "\r\n}", "allocTerm"),
   grab("function _formHalves(){", "\r\n}", "_formHalves"),
   grab("function _formSlot(half){", "\r\n", "_formSlot"),
   grab("function _h1(){", "\r\n", "_h1"),
@@ -3574,6 +3577,137 @@ async function v188Tests() {
   t("…and a column's filter list is worked out when it is opened", bd.includes('values:[...new Set(rows.map(r=>cachedAlloc(r.ne,di)||"—"))].sort(),counts:dateCounts, // v188'));
 }
 
+function v189Tests() {
+  S("v189 — Allocating Spring: a term to allocate, other terms' results kept");
+  // Synthetic world. Every address below is invented (public repository).
+  const D = [{ full: "05/09/2026", half: "A1" }, { full: "07/11/2026", half: "A2" },
+             { full: "09/01/2027", half: "Sp1" }, { full: "16/01/2027", half: "Sp1" },
+             { full: "27/02/2027", half: "Sp2" }, { full: "24/04/2027", half: "S1" }, { full: "01/05/2027", half: "LEX Week" }];
+  const TERM_SRC = [grab("function parseDateDmy(", "\r\n}", "parseDateDmy"), grab("function sortedDateIndices(){", "\r\n}", "sortedDateIndices"),
+    grab("function _termOfHalf(half){", "\r\n", "_termOfHalf"), grab("function _termsPresent(){", "\r\n}", "_termsPresent"),
+    grab("function allocTerm(){", "\r\n}", "allocTerm"), grab("function _formHalves(){", "\r\n}", "_formHalves"),
+    grab("function _formSlot(half){", "\r\n", "_formSlot")].join("\n");
+  const TH = (ao, dts) => new Function("dates", "allocOverrides", TERM_SRC + "\nreturn {allocTerm,_formHalves,_formSlot};")(dts || D, ao);
+  const J = x => JSON.stringify(x);
+
+  t("no term chosen: the year's first two half-terms, as before v189", J(TH({})._formHalves()) === '["A1","A2"]' && TH({}).allocTerm() === null);
+  t("Spring chosen: Spring 1 and Spring 2", J(TH({ _term: "Spring" })._formHalves()) === '["Sp1","Sp2"]');
+  t("…and Spring 1's choices fill the first form slot, Spring 2's the second", TH({ _term: "Spring" })._formSlot("Sp1") === "s1" && TH({ _term: "Spring" })._formSlot("Sp2") === "s2");
+  t("Summer with only one half-term dated: just that one", J(TH({ _term: "Summer" })._formHalves()) === '["S1"]');
+  t("a term with no dates, LEX Week or a non-string counts as not chosen",
+    [{ _term: "Winter" }, { _term: "LEX Week" }, { _term: { x: 1 } }].every(ao => TH(ao).allocTerm() === null && J(TH(ao)._formHalves()) === '["A1","A2"]'));
+  t("a term whose dates have all been removed falls back too", TH({ _term: "Spring" }, D.filter(d => !/^Sp/.test(d.half))).allocTerm() === null);
+
+  // The engine, on a Spring run with Autumn results stored.
+  const A = (n, cap, di) => ({ n, cap, di });
+  const acts = [A("Golf", 1, [0, 2, 3]), A("Chess", 9, [0, 1, 2, 3, 4]), A("Drama", 9, [4])];
+  const resp = (email, ts, a, b) => ({ email, timestamp: ts, s1c1: a[0] || "", s1c2: a[1] || "", s1c3: "", c1: a[0] || "", c2: a[1] || "", c3: "",
+    s2c1: (b || [])[0] || "", s2c2: "", s2c3: "" });
+  const autumn = () => [{ email: "rep@x.com", alloc: "Golf", lvl: 1, st: "1ST", half: "A1" }, { email: "rep@x.com", alloc: "Chess", lvl: 1, st: "1ST", half: "A2" },
+    { email: "new@x.com", alloc: "Chess", lvl: 2, st: "2ND", half: "A1" }, { email: "new@x.com", alloc: "Chess", lvl: 1, st: "1ST", half: "A2" }];
+  // rep@ answered first and had Golf in Autumn 1 (an engine result, not an override); new@ never has.
+  const fd = () => [resp("rep@x.com", "01/12/2026 09:00:00", ["Golf", "Chess"], ["Drama"]), resp("new@x.com", "02/12/2026 09:00:00", ["Golf", "Chess"], ["Drama"])];
+  const snaps = [];
+  const E = ENG({ acts, dates: D, fd: fd(), ao: { _term: "Spring", a1: {}, a2: {} }, res: autumn(), onSnap: l => { snaps.push(l); } });
+  const out = E.run();
+  const rowOf = (e, hf) => out.res.find(r => ne(r.email) === e && r.half === hf) || {};
+  t("a Spring run keeps every Autumn result exactly as it was", J(out.res.filter(r => r.half === "A1" || r.half === "A2")) === J(autumn()));
+  t("…and allocates Spring 1 and Spring 2 for each pupil, nothing else", J(out.res.filter(r => /^Sp/.test(r.half)).map(r => r.half).sort()) === '["Sp1","Sp1","Sp2","Sp2"]'
+    && out.res.length === 8);
+  t("Spring 2 is allocated from the second form slot", rowOf("rep@x.com", "Sp2").alloc === "Drama" && rowOf("new@x.com", "Sp2").alloc === "Drama");
+  t("the repeat rule sees Autumn's results: the pupil who had Golf in Autumn 1 gives the one place to a first-timer",
+    rowOf("new@x.com", "Sp1").alloc === "Golf" && rowOf("rep@x.com", "Sp1").alloc === "Chess", rowOf("new@x.com", "Sp1").alloc + "/" + rowOf("rep@x.com", "Sp1").alloc);
+  t("…and the log says why", out.log.some(l => /rep@x\.com: Golf REPEAT/.test(l)));
+  t("the pre-run backup is still taken first", snaps.length === 1);
+  t("the run log's override count ignores the term setting", E.actions.some(a => /using 0 half-term overrides/.test(a)), E.actions.join(" | "));
+  {
+    const E2 = ENG({ acts, dates: D, fd: fd(), ao: { _term: "Spring", _reason: { a1: { "old@x.com": { to: "Chess", why: "missed" } } }, a1: { "old@x.com": "Chess" } }, res: autumn() });
+    E2.run();
+    t("…counting only real half-term overrides (1, not the letters of “Spring”)", E2.actions.some(a => /using 1 half-term overrides/.test(a)), E2.actions.join(" | "));
+  }
+  {
+    // A re-run of Spring replaces Spring's results, not Autumn's, and does not pile up rows.
+    const E3 = ENG({ acts, dates: D, fd: fd(), ao: { _term: "Spring" }, res: out.res });
+    const o3 = E3.run();
+    t("re-running Spring replaces Spring's rows and keeps Autumn's", o3.res.length === 8 && J(o3.res.filter(r => /^A/.test(r.half))) === J(autumn()));
+  }
+  {
+    // No term chosen: exactly the old behaviour — Autumn re-run, its old results replaced.
+    const E4 = ENG({ acts, dates: D, fd: fd(), ao: {}, res: autumn() });
+    const o4 = E4.run();
+    t("no term chosen: the run allocates Autumn and replaces Autumn's results", o4.res.length === 4 && o4.res.every(r => /^A/.test(r.half) && "tsScore" in r));   // tsScore: written by this run, not kept
+  }
+
+  // Switching term.
+  const SW = o => {
+    const env = { o, snaps: [], dl: [], saved: 0, logs: [], confirms: [] };
+    const f = new Function("env", `let formData=env.o.fd,allocOverrides=env.o.ao,allocLog=["old log"],waitingList={Golf:[1]};const dates=env.o.dates;
+      const SYSTEM_YEAR_LABEL="2026-27";const _loadedNonEmpty={formdata:true};const _saveGuardBlocked={formdata:true};
+      function _updateSaveGuardBanner(){} function confirm(m){env.confirms.push(m);return env.o.ok!==false;}
+      async function snapshotBeforeAction(w){env.snaps.push(w);return env.o.snapOk!==false;}
+      class Blob{constructor(p){this.p=p;}} const URL={createObjectURL(b){return b;}};
+      function h(tag,attrs){return {attrs,click(){env.dl.push(attrs);},remove(){}};}
+      const document={body:{appendChild(){}},querySelector(){return null;}};
+      function saveAll(){env.saved++;} function logAction(a,d){env.logs.push(a+" "+d);} function toast(){} function renderAlloc(){}
+      ${TERM_SRC}
+      ${grab("function _allowEmptySave(k){", "\r\n}", "_allowEmptySave")}
+      ${grab("async function switchAllocTerm(term){", "\r\n}", "switchAllocTerm")}
+      return {switchAllocTerm,get fd(){return formData;},get ao(){return allocOverrides;},get log(){return allocLog;},get wl(){return waitingList;},
+        guard:()=>({ne:_loadedNonEmpty.formdata,bl:!!_saveGuardBlocked.formdata})};`)(env);
+    return { f, env };
+  };
+  return (async () => {
+    const two = () => [resp("a@x.com", "", ["Golf"]), resp("b@x.com", "", ["Chess"])];
+    let W = SW({ fd: two(), ao: { a1: { "c@x.com": "Chess" } }, dates: D });
+    let r = await W.f.switchAllocTerm("Spring");
+    t("switching to Spring with responses loaded: done", r === true && W.f.ao._term === "Spring");
+    t("…a cloud restore point first", J(W.env.snaps) === '["switching the allocation term to Spring"]');
+    const file = W.env.dl[0] || { download: "", href: { p: ["{}"] } };
+    const saved = JSON.parse(file.href.p[0]);
+    t("…and the Autumn responses downloaded as a file", /^LEX_2026-27_Autumn_form_responses_\d{4}-\d\d-\d\d\.json$/.test(file.download)
+      && saved.term === "Autumn" && saved.formData.length === 2 && J(saved.halves) === '["A1","A2"]', file.download);
+    t("…then the responses cleared, ready for Spring's", W.f.fd.length === 0);
+    t("…the clear is allowed past the empty-save guard (no ‘Force save’ banner)", W.f.guard().ne === false && W.f.guard().bl === false);
+    t("…saved, logged, and the old run log and waiting list cleared", W.env.saved === 1 && W.env.logs.some(l => /^ALLOC_TERM .*Spring.*2 Autumn/.test(l))
+      && W.f.log.length === 0 && Object.keys(W.f.wl).length === 0);
+    t("…Autumn's half-term overrides untouched", J(W.f.ao.a1) === '{"c@x.com":"Chess"}');
+    t("…and the warning named both terms and the count", /2 Autumn form responses/.test(W.env.confirms[0]) && /Allocate Spring/.test(W.env.confirms[0]));
+
+    W = SW({ fd: two(), ao: {}, dates: D, ok: false });
+    r = await W.f.switchAllocTerm("Spring");
+    t("cancelled at the warning: nothing changes", r === false && W.f.fd.length === 2 && !("_term" in W.f.ao) && !W.env.snaps.length && !W.env.dl.length && !W.env.saved);
+    W = SW({ fd: two(), ao: {}, dates: D, snapOk: false });
+    r = await W.f.switchAllocTerm("Spring");
+    t("no restore point (and the person stops): nothing changes, nothing downloaded", r === false && W.f.fd.length === 2 && !("_term" in W.f.ao) && !W.env.dl.length && !W.env.saved);
+    W = SW({ fd: [], ao: {}, dates: D });
+    r = await W.f.switchAllocTerm("Spring");
+    t("no responses loaded: switches without a restore point or a file", r === true && W.f.ao._term === "Spring" && !W.env.snaps.length && !W.env.dl.length && W.env.saved === 1);
+    W = SW({ fd: two(), ao: { _term: "Spring" }, dates: D });
+    t("choosing the term already set does nothing", (await W.f.switchAllocTerm("Spring")) === false && W.f.fd.length === 2 && !W.env.confirms.length);
+    W = SW({ fd: two(), ao: {}, dates: D.filter(d => d.half !== "S1") });
+    t("a term with no dates cannot be chosen", (await W.f.switchAllocTerm("Summer")) === false && !("_term" in W.f.ao) && W.f.fd.length === 2);
+    W = SW({ fd: two(), ao: { _term: "Spring" }, dates: D });
+    r = await W.f.switchAllocTerm("Autumn");
+    t("switching back to Autumn saves Spring's responses the same way", r === true && W.f.ao._term === "Autumn" && /_Spring_form_responses_/.test((W.env.dl[0] || {}).download || ""));
+
+    t("the term card is on Paste Responses and Run Allocation", src.split("el.appendChild(_allocTermCard());").length - 1 === 2);
+    t("Clear All Responses now reaches the cloud (allowed past the empty-save guard, then saved)", has('formData=[];\r\n    _allowEmptySave("formdata");saveAll();toast("Form data cleared");'));
+    t("Clear Results clears this term's results only", has("allocRes=(allocRes||[]).filter(r=>r&&!_fh.includes(r.half));if(!allocRes.length)allocRes=null;"));
+    t("a sync clash on the term setting is named in plain words", has('p==="_term"?"term being allocated"'));
+
+    if (!BK) { skip++; console.log("  SKIP  no backup — real-data Spring run"); return; }
+    const real = ENG({ acts: BK.acts, pupils: BK.pupils, dates: BK.dates, fd: JSON.parse(JSON.stringify(BK.formData)),
+      ao: Object.assign(JSON.parse(JSON.stringify(BK.allocOverrides || {})), { _term: "Spring" }), ado: BK.allocDateOverrides || {},
+      hist: BK.allocHistory || [], res: JSON.parse(JSON.stringify(BK.allocRes || [])) });
+    const ro = real.run();
+    const autumnRows = (BK.allocRes || []).filter(x => x.half === "A1" || x.half === "A2");
+    t("real backup, Spring run: all " + autumnRows.length + " Autumn results kept byte for byte",
+      J(ro.res.filter(x => x.half === "A1" || x.half === "A2")) === J(autumnRows));
+    t("…and only Spring half-terms were run", ro.res.filter(x => !(x.half === "A1" || x.half === "A2")).every(x => x.half === "Sp1" || x.half === "Sp2")
+      && ro.log.some(l => /^ALLOCATING: Sp1/.test(l)) && !ro.log.some(l => /^ALLOCATING: A[12]/.test(l)));
+  })();
+}
+
 // ── summary ──────────────────────────────────────────────────────────────────
 (async () => {
   try { await p0Tests(); }
@@ -3602,6 +3736,8 @@ async function v188Tests() {
   catch (e) { fail++; failures.push("v187 → the tests threw: " + e.message); console.log("  FAIL  the v187 tests threw — " + (e.stack || e)); }
   try { await v188Tests(); }
   catch (e) { fail++; failures.push("v188 → the tests threw: " + e.message); console.log("  FAIL  the v188 tests threw — " + (e.stack || e)); }
+  try { await v189Tests(); }
+  catch (e) { fail++; failures.push("v189 → the tests threw: " + e.message); console.log("  FAIL  the v189 tests threw — " + (e.stack || e)); }
   try { await v186Tests(); }
   catch (e) { fail++; failures.push("v186 → the tests threw: " + e.message); console.log("  FAIL  the v186 tests threw — " + (e.stack || e)); }
   try { await blockTests(); }
