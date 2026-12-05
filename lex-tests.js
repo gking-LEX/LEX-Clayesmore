@@ -3708,6 +3708,48 @@ function v189Tests() {
   })();
 }
 
+function v190Tests() {
+  S("v190 — remembered activity-name fixes for pasted form responses");
+  // Invented names and addresses only (public repository).
+  const NF = (acts, ao) => new Function("acts", "allocOverrides", [
+    grab("function _nameFixes(){", "\r\n", "_nameFixes"), grab("function rememberNameFix(from,to){", "\r\n}", "rememberNameFix"),
+    grab("function forgetNameFix(from){", "\r\n", "forgetNameFix"), grab("function applyRememberedNameFixes(rows){", "\r\n}", "applyRememberedNameFixes")
+  ].join("\n") + "\nreturn {_nameFixes,rememberNameFix,forgetNameFix,applyRememberedNameFixes,ao:allocOverrides};")(acts, ao);
+  const acts = [{ n: "Pilates & Embroidery" }, { n: "Golf" }, { n: "Chess Club" }];
+  const row = (a, b, c, d) => ({ email: "a@x.com", s1c1: a || "", s1c2: b || "", s1c3: "", s2c1: c || "", s2c2: "", s2c3: "", c1: a || "", c2: b || "", c3: "", ...(d || {}) });
+  let W = NF(acts, {});
+  t("nothing remembered: nothing changes", W.applyRememberedNameFixes([row("Pilates and Embroidery")]) === 0);
+  W.rememberNameFix("  Pilates AND Embroidery ", "Pilates & Embroidery");
+  t("a fix is remembered under its typed text, trimmed and in lower case", JSON.stringify(W.ao._names) === '{"pilates and embroidery":"Pilates & Embroidery"}');
+  const rows = [row("pilates and embroidery", "Golf", "PILATES AND EMBROIDERY"), row("Chess", "Pilates and Embroidery more")];
+  const n = W.applyRememberedNameFixes(rows);
+  t("pasted wording is corrected in any choice, any case", rows[0].s1c1 === "Pilates & Embroidery" && rows[0].s2c1 === "Pilates & Embroidery");
+  t("…including the old c1–c3 copy of the first slot", rows[0].c1 === "Pilates & Embroidery");
+  t("…counting each choice once (not again for c1–c3)", n === 2, String(n));
+  t("only a whole-cell match is corrected; other cells are left alone", rows[1].s1c2 === "Pilates and Embroidery more" && rows[0].s1c2 === "Golf" && rows[1].s1c1 === "Chess");
+  W.rememberNameFix("Golf", "Chess Club");
+  const r2 = [row("Golf")];
+  t("a cell that is already an activity name is never changed", W.applyRememberedNameFixes(r2) === 0 && r2[0].s1c1 === "Golf");
+  W = NF([{ n: "Golf" }], { _names: { "pilates and embroidery": "Pilates & Embroidery" } });
+  const r3 = [row("Pilates and Embroidery")];
+  t("a fix whose activity no longer exists is not applied", W.applyRememberedNameFixes(r3) === 0 && r3[0].s1c1 === "Pilates and Embroidery");
+  W.forgetNameFix(" PILATES and embroidery");
+  t("Forget removes it", JSON.stringify(W.ao._names) === "{}");
+  t("damaged stored fixes are ignored, not thrown on", [{ _names: [] }, { _names: "x" }, { _names: null }].every(ao => { const X = NF(acts, ao); return JSON.stringify(X._nameFixes()) === "{}" && X.applyRememberedNameFixes([row("Golf")]) === 0; }));
+  {
+    const E = ENG({ acts: [{ n: "Golf", cap: 5, di: [0] }], dates: [{ full: "05/09/2026", half: "A1" }], fd: [row("golf trip")],
+      ao: { _names: { "golf trip": "Golf" }, _term: "Autumn" } });
+    E.run();
+    t("the run log's override count ignores the remembered fixes", E.actions.some(a => /using 0 half-term overrides/.test(a)), E.actions.join(" | "));
+  }
+  t("Parse & Merge applies remembered fixes to what it merged, before anything reads it",
+    has("formData=[...existingMap.values()];\r\n    const _nf=applyRememberedNameFixes(formData);"));
+  t("Patch Choices remembers a fix only when it changed something", has("if(count)rememberNameFix(from,to);"));
+  t("remembered fixes are listed with a Forget button", has('forgetNameFix(from);saveAll();') && has("Remembered fixes — applied automatically"));
+  t("unrecognised names can be clicked into the fix box", has("onClick:()=>{fromInp.value=v;fromInp.focus();}"));
+  t("a sync clash on the fixes is named in plain words", has('p==="_names"?"remembered name fixes"'));
+}
+
 // ── summary ──────────────────────────────────────────────────────────────────
 (async () => {
   try { await p0Tests(); }
@@ -3738,6 +3780,8 @@ function v189Tests() {
   catch (e) { fail++; failures.push("v188 → the tests threw: " + e.message); console.log("  FAIL  the v188 tests threw — " + (e.stack || e)); }
   try { await v189Tests(); }
   catch (e) { fail++; failures.push("v189 → the tests threw: " + e.message); console.log("  FAIL  the v189 tests threw — " + (e.stack || e)); }
+  try { v190Tests(); }
+  catch (e) { fail++; failures.push("v190 → the tests threw: " + e.message); console.log("  FAIL  the v190 tests threw — " + (e.stack || e)); }
   try { await v186Tests(); }
   catch (e) { fail++; failures.push("v186 → the tests threw: " + e.message); console.log("  FAIL  the v186 tests threw — " + (e.stack || e)); }
   try { await blockTests(); }
