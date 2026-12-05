@@ -13,7 +13,7 @@
 // banner on every screen. After a reload into a current copy the list is shown, not lost.
 (function(W){
   'use strict';
-  var V=189;                                    // = CURRENT_VERSION without the "v" (lex-tests checks)
+  var V=190;                                    // = CURRENT_VERSION without the "v" (lex-tests checks)
   var JKEY='lex12-blockedwrites',MAXJ=300;
   var AUDIT=/\/rest\/v1\/(lex_log|lex_signins)(\?|$)/;   // the database records the version, never refuses
   var NOISE=/-(presence|appversion|synctest)/;           // lex_data keys that are nobody's edits
@@ -1101,7 +1101,7 @@ function buildExcelFilterPopup(opts){
 //   SYSTEM_YEAR_LABEL = "2026-27"
 //   PLANNING_YEAR_MODE = true  (shows yellow "Planning Year — not yet active" banner)
 //   LS_PREFIX = "lex12-"
-const CURRENT_VERSION = 'v189';
+const CURRENT_VERSION = 'v190';
 const DEBUG=false; // v121: gate verbose logs; console.error/warn stay live
 function dlog(){ if(DEBUG){ try{ console.log.apply(console,arguments); }catch(_){} } }
 // ── Admin allow-list (v109) ───────────────────────────────
@@ -2637,7 +2637,7 @@ function _describeBlobPath(k,path){
   (path||[]).forEach(p=>{
     if(p&&typeof p==="object"){const it=p.item||{};parts.push(it.n||it.name||((it.forename||"")+" "+(it.surname||"")).trim()||it.email||String(p.id));}
     else if(typeof p==="number")parts.push(k==="dates"&&dates[p]?(dates[p].label||"date "+(p+1)):"#"+(p+1));
-    else parts.push(p==="_reason"?"reasons":p==="_term"?"term being allocated":String(p));
+    else parts.push(p==="_reason"?"reasons":p==="_term"?"term being allocated":p==="_names"?"remembered name fixes":String(p));
   });
   return parts.join(" › ");
 }
@@ -7104,10 +7104,12 @@ function renderAllocPaste(el){
       });
     }
     formData=[...existingMap.values()];
+    const _nf=applyRememberedNameFixes(formData);   // v190
     // v137: reattach responses sent from personal addresses before anything else sees
     // them, using links already stored on pupils plus unique family contact addresses.
     const _lk=autoLinkFormEmails();
     toast(parsed+" responses parsed as "+modeLbl+" ("+formData.length+" total)."+
+      (_nf?" "+_nf+" choice"+(_nf===1?"":"s")+" corrected from remembered name fixes.":"")+
       (_lk.linked?" "+_lk.linked+" matched to pupils by parent address.":"")+
       (_lk.pending?" "+_lk.pending+" need linking — see below.":""));saveAll();
     const main=document.querySelector(".main");if(main){main.innerHTML="";renderAlloc(main);}
@@ -7606,13 +7608,14 @@ function renderAllocPaste(el){
   formData.forEach(f=>{["s1c1","s1c2","s1c3","s2c1","s2c2","s2c3"].forEach(k=>{if(f[k]&&f[k].trim())allChoiceValues.push(f[k].trim());});});
   const actNames=new Set(acts.map(a=>a.n));
   const unmatched=[...new Set(allChoiceValues.filter(v=>!actNames.has(v)&&!actNames.has(_stripChargeSuffix(v))))].sort(); // v115: a charge-suffixed name that matches once stripped is not "unrecognised"
+  const fromInp=h("input",{placeholder:"Search text (e.g. \"Pilates and Embroidery\")",style:{width:"260px"}});
   if(unmatched.length>0){
-    const detect=h("div",{className:"alert alert-warn mb-8",style:{fontSize:"11px"}});
-    detect.appendChild(h("strong",null,"Unrecognised names in form data: "));
-    detect.appendChild(document.createTextNode(unmatched.join(", ")));
+    const detect=h("div",{className:"alert alert-warn mb-8",style:{fontSize:"11px",lineHeight:1.9}});
+    detect.appendChild(h("strong",null,"Unrecognised names in form data (click one to fix it): "));
+    unmatched.forEach(v=>detect.appendChild(h("button",{className:"btn btn-ghost btn-xs",style:{marginRight:"4px"},
+      onClick:()=>{fromInp.value=v;fromInp.focus();}},v)));
     patchCard.appendChild(detect);
   }
-  const fromInp=h("input",{placeholder:"Search text (e.g. \"Pilates and Embroidery\")",style:{width:"260px"}});
   const toSel=h("select",{style:{width:"220px"}});
   toSel.appendChild(h("option",{value:""},"Replace with…"));
   [...acts].sort((a,b)=>a.n.localeCompare(b.n)).forEach(a=>toSel.appendChild(h("option",{value:a.n},a.n)));
@@ -7625,10 +7628,25 @@ function renderAllocPaste(el){
         if(f[k]&&f[k].trim().toLowerCase()===from.toLowerCase()){f[k]=to;count++;}
       });
     });
-    saveAll();toast(count+" choices updated: \""+from+"\" → \""+to+"\"");
+    // v190: remembered, so the same wording is corrected on every later paste.
+    if(count)rememberNameFix(from,to);
+    saveAll();toast(count+" choices updated: \""+from+"\" → \""+to+"\""+(count?" — remembered for future pastes":""));
     const main=document.querySelector(".main");if(main){main.innerHTML="";renderAlloc(main);}
   }},"Patch Choices");
   patchCard.appendChild(h("div",{className:"flex",style:{gap:"8px",flexWrap:"wrap",marginTop:"6px"}},fromInp,toSel,patchBtn));
+  {const _fx=Object.entries(_nameFixes()).sort((a,b)=>a[0].localeCompare(b[0]));
+    if(_fx.length){
+      const box=h("div",{style:{marginTop:"10px",fontSize:"11px"}});
+      box.appendChild(h("div",{style:{fontWeight:600,marginBottom:"4px"}},"Remembered fixes — applied automatically whenever responses are pasted ("+_fx.length+")"));
+      _fx.forEach(([from,to])=>{
+        const live=acts.some(a=>a.n===to);
+        box.appendChild(h("div",{style:{display:"flex",gap:"8px",alignItems:"center",padding:"2px 0"}},
+          h("span",null,"“"+from+"” → "+to+(live?"":" (no longer an activity — not applied)")),
+          h("button",{className:"btn btn-ghost btn-xs",onClick:()=>{forgetNameFix(from);saveAll();
+            const main=document.querySelector(".main");if(main){main.innerHTML="";renderAlloc(main);}}},"Forget")));
+      });
+      patchCard.appendChild(box);
+    }}
   el.appendChild(patchCard);
 
   // ── Bake-Off Sub-Group Splitter ────────────────────────────────────────────
@@ -10100,6 +10118,28 @@ function runAllocEngineV12(){
 function _allowEmptySave(k){
   _loadedNonEmpty[k]=false;delete _saveGuardBlocked[k];
   try{_updateSaveGuardBanner();}catch(_){}
+}
+// v190: fixes made with "Fix Activity Names in Form Data" are remembered, so a form wording that
+// is not an activity name ("Pilates and Embroidery" for "Pilates & Embroidery") is corrected on
+// every later paste instead of by hand each time. Kept in allocOverrides._names (synced with
+// the overrides; nothing that walks the overrides reads "_" keys): {typed text, lower case →
+// activity name}. A fix is applied only to a cell that is not already an activity name and only
+// while its target still is one, so renaming or deleting an activity never sends choices astray.
+function _nameFixes(){const m=allocOverrides&&allocOverrides._names;return (m&&typeof m==="object"&&!Array.isArray(m))?m:{};}
+function rememberNameFix(from,to){
+  const k=String(from||"").trim().toLowerCase();if(!k||!to)return;
+  if(!allocOverrides._names||typeof allocOverrides._names!=="object")allocOverrides._names={};
+  allocOverrides._names[k]=to;
+}
+function forgetNameFix(from){if(allocOverrides._names)delete allocOverrides._names[String(from||"").trim().toLowerCase()];}
+function applyRememberedNameFixes(rows){
+  const fx=_nameFixes();if(!Object.keys(fx).length)return 0;
+  const names=new Set(acts.map(a=>a.n));let n=0;
+  (rows||[]).forEach(f=>{["s1c1","s1c2","s1c3","s2c1","s2c2","s2c3","c1","c2","c3"].forEach(k=>{
+    const v=f[k]&&String(f[k]).trim();if(!v||names.has(v))return;
+    const to=fx[v.toLowerCase()];if(to&&names.has(to)){f[k]=to;if(k.charAt(0)==="s")n++;}
+  });});
+  return n;
 }
 // v189: "Term to allocate". Switching term keeps a copy of the current responses (a cloud
 // snapshot and a downloaded file), then starts the new term's with none. Every result,
