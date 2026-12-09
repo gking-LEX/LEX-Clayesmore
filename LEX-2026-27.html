@@ -13,7 +13,7 @@
 // banner on every screen. After a reload into a current copy the list is shown, not lost.
 (function(W){
   'use strict';
-  var V=190;                                    // = CURRENT_VERSION without the "v" (lex-tests checks)
+  var V=191;                                    // = CURRENT_VERSION without the "v" (lex-tests checks)
   var JKEY='lex12-blockedwrites',MAXJ=300;
   var AUDIT=/\/rest\/v1\/(lex_log|lex_signins)(\?|$)/;   // the database records the version, never refuses
   var NOISE=/-(presence|appversion|synctest)/;           // lex_data keys that are nobody's edits
@@ -158,24 +158,78 @@
     } catch(e){ return null; }
   }
 
+  // v191: LEX keeps its own sign-in, which ends after 12 hours without use. It used to last
+  // exactly as long as Google's sign-in token (one hour from signing in), checked only when
+  // the page loaded, and it was kept per tab. So any reload after the first hour sent staff
+  // back to the sign-in page however recently they had used LEX: a phone reloading a tab left
+  // in the background, "Update now", a refresh, or a new tab (reported Dec 2026). It is now
+  // kept in localStorage, so every tab shares it and a reload keeps it. Closing the tab no
+  // longer signs anyone out: the Sign out button does, in every tab. On a shared computer, the
+  // 12 hours (Gideon's choice) is what limits the next person to the same day. This is an
+  // accident gate, not security (CLAUDE.md).
+  const IDLE_MS = 12*60*60*1000;
+  const TOUCH_MS = 60*1000;   // use is recorded at most once a minute
+  // localStorage where the browser allows it, else this tab's sessionStorage (signed in per tab
+  // as before), else nothing: then sign-in says why rather than looping back to itself.
+  const ST = (function(){
+    const names = ['localStorage','sessionStorage'];
+    for (let i = 0; i < names.length; i++) {
+      try { const st = window[names[i]]; st.setItem('__lex_probe__','1'); st.removeItem('__lex_probe__'); return st; } catch(e){}
+    }
+    return null;
+  })();
+  function readSession(){ try { const raw = ST && ST.getItem(SESSION_KEY); return raw ? JSON.parse(raw) : null; } catch(e){ return null; } }
+  function writeSession(s){ try { ST.setItem(SESSION_KEY, JSON.stringify(s)); return true; } catch(e){ return false; } }
+  function clearSession(){
+    try { if (ST) ST.removeItem(SESSION_KEY); } catch(e){}
+    try { sessionStorage.removeItem(SESSION_KEY); } catch(e){}
+  }
+  // Last use in the future (a clock put back) counts as unknown, not as "just now".
+  function isValid(s, now){
+    return !!(s && s.email && s.hd === ALLOWED_HD && s.aud === CLIENT_ID &&
+      typeof s.last === 'number' && now - s.last < IDLE_MS && s.last <= now + TOUCH_MS);
+  }
   function getValidSession(){
+    const now = Date.now();
+    const s = readSession();
+    if (isValid(s, now)) return s;
+    // A tab signed in before v191 holds a per-tab session that lasts until the token's exp.
     try {
-      const raw = sessionStorage.getItem(SESSION_KEY);
-      if (!raw) return null;
-      const s = JSON.parse(raw);
-      if (!s || !s.exp) return null;
-      if (Date.now()/1000 >= s.exp) return null;
-      if (s.hd !== ALLOWED_HD) return null;
-      if (s.aud !== CLIENT_ID) return null;
-      return s;
-    } catch(e){ return null; }
+      const o = JSON.parse(sessionStorage.getItem(SESSION_KEY) || 'null');
+      if (o && o.exp && now/1000 < o.exp && o.email && o.hd === ALLOWED_HD && o.aud === CLIENT_ID) {
+        const m = { email: o.email, name: o.name, hd: o.hd, aud: o.aud, iat: o.iat, last: now };
+        if (ST !== sessionStorage) sessionStorage.removeItem(SESSION_KEY);
+        if (writeSession(m)) return m;
+      }
+    } catch(e){}
+    if (s) clearSession();
+    return null;
   }
 
   const session = getValidSession();
   if (session) {
     window.__LEX_USER__ = { email: session.email, name: session.name, hd: session.hd };
+    let leaving = false;
+    function expire(){ if (leaving) return; leaving = true; clearSession(); window.location.reload(); }
+    // Ended elsewhere (Sign out in another tab, 12 hours unused, another person signing in
+    // on this browser): this tab follows rather than carrying on as someone else.
+    function stillMine(cur, now){ return isValid(cur, now) && cur.email === session.email; }
+    function touch(force){
+      const now = Date.now(), cur = readSession();
+      if (!stillMine(cur, now)) { expire(); return; }
+      if (force || now - cur.last >= TOUCH_MS) { cur.last = now; writeSession(cur); }
+    }
+    touch(true);
+    ['pointerdown','keydown','touchstart','wheel'].forEach(function(ev){
+      window.addEventListener(ev, function(){ touch(false); }, { capture: true, passive: true });
+    });
+    document.addEventListener('visibilitychange', function(){ if (document.visibilityState === 'visible') touch(false); });
+    setInterval(function(){ if (!stillMine(readSession(), Date.now())) expire(); }, 60000);
+    window.addEventListener('storage', function(e){
+      if (e.key === SESSION_KEY && !stillMine(readSession(), Date.now())) expire();
+    });
     window.lexSignOut = function(){
-      sessionStorage.removeItem(SESSION_KEY);
+      clearSession();
       try {
         if (window.google && google.accounts && google.accounts.id) {
           google.accounts.id.disableAutoSelect();
@@ -215,21 +269,22 @@
       }).catch(function(){});
     } catch(e) {}
 
-    sessionStorage.setItem(SESSION_KEY, JSON.stringify({
+    const saved = writeSession({
       email: claims.email,
       name: claims.name || claims.email,
       hd: claims.hd,
       aud: claims.aud,
-      exp: claims.exp,
-      iat: claims.iat
-    }));
+      iat: claims.iat,
+      last: Date.now()   // v191: the session runs from use, not from the token's one-hour exp
+    });
+    if (!saved) return showError('This browser is blocking site storage, so LEX cannot keep you signed in. Allow storage for this site, or use another browser.');
     window.location.reload();
   };
 
   function showError(msg){
     const el = document.getElementById('lex-gate-error');
     if (el) { el.textContent = msg; el.style.display = 'block'; }
-    sessionStorage.removeItem(SESSION_KEY);
+    clearSession();
   }
 
   const gateHtml = '<!DOCTYPE html><html lang="en"><head>' +
@@ -1101,7 +1156,7 @@ function buildExcelFilterPopup(opts){
 //   SYSTEM_YEAR_LABEL = "2026-27"
 //   PLANNING_YEAR_MODE = true  (shows yellow "Planning Year — not yet active" banner)
 //   LS_PREFIX = "lex12-"
-const CURRENT_VERSION = 'v190';
+const CURRENT_VERSION = 'v191';
 const DEBUG=false; // v121: gate verbose logs; console.error/warn stay live
 function dlog(){ if(DEBUG){ try{ console.log.apply(console,arguments); }catch(_){} } }
 // ── Admin allow-list (v109) ───────────────────────────────
@@ -1140,6 +1195,14 @@ function isAdminUser(){
 // locked out. No example address is written here on purpose: this repository is public, and
 // a real pupil's address in a comment is still a real pupil's address (v166).
 // Like ADMIN_EMAILS this is an accident gate, not security (public source, shared key).
+// v191: closing the tab no longer signs out (the sign-in is kept for 12 hours of no use, across
+// tabs), so every screen that shows who is signed in offers this. It signs out every tab.
+function _signOutBtn(){
+  if(typeof window==="undefined"||typeof window.lexSignOut!=="function")return null;
+  return h("button",{className:"btn btn-ghost btn-xs",style:{whiteSpace:"nowrap",fontSize:"10px"},
+    title:"Sign out of LEX on this device. Use it on a shared computer: otherwise you stay signed in for 12 hours after you last use LEX.",
+    onClick:()=>window.lexSignOut()},"Sign out");
+}
 function _lexSignedInEmail(){const u=window.__LEX_USER__;return(u&&u.email)?normEmail(u.email):"";}
 function _lexFindPupilByEmail(em){
   em=normEmail(em);if(!em)return null;
@@ -5809,7 +5872,8 @@ function renderTopbar(){
       h("button",{style:{background:"transparent",border:"1px solid var(--border2)",borderRadius:"var(--radius-sm)",padding:"4px 9px",cursor:"pointer",fontSize:"14px",color:"var(--text2)"},title:"Preferences",onClick:togglePrefPanel},"🎨"),
       h("a",{href:"?view=timetable",target:"_blank",style:{fontSize:"11px",color:"var(--purple)",textDecoration:"none",padding:"4px 8px",border:"1px solid var(--purple)",borderRadius:"4px",whiteSpace:"nowrap"}},"Pupil view ↗"),
       h("a",{href:"#staff",style:{fontSize:"11px",color:"var(--accent)",textDecoration:"none",padding:"4px 8px",border:"1px solid var(--accent)",borderRadius:"4px",whiteSpace:"nowrap"}},"Staff view ↗"),
-      window.__LEX_USER__?h("span",{style:{fontSize:"10px",color:"var(--text3)",whiteSpace:"nowrap",marginLeft:"4px"},title:window.__LEX_USER__.email+" — close the tab to sign out"},_lexUserAcro()||window.__LEX_USER__.email):null,
+      window.__LEX_USER__?h("span",{style:{fontSize:"10px",color:"var(--text3)",whiteSpace:"nowrap",marginLeft:"4px"},title:window.__LEX_USER__.email},_lexUserAcro()||window.__LEX_USER__.email):null,
+      _signOutBtn(),   // v191
       _snapBadge(),        // v179: today's cloud snapshot
       _localBackupNudge()  // v179: a downloaded copy, weekly (was the v78 daily backup-age badge)
     )
@@ -15694,7 +15758,8 @@ function renderPublicTimetable(){
       h("div",{style:{fontSize:"11px",color:"var(--text3)"}},"Clayesmore Saturday Enrichment Programme · "+CURRENT_VERSION)
     ),
     lastSyncTime?h("div",{style:{marginLeft:"auto",fontSize:"10px",color:"var(--text3)"}},"Updated: "+lastSyncTime.toLocaleString("en-GB",{day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit"})):null,
-    window.__LEX_USER__?h("span",{style:{fontSize:"10px",color:"var(--text3)",whiteSpace:"nowrap",marginLeft:lastSyncTime?"0":"auto"},title:window.__LEX_USER__.email+" — close the tab to sign out"},_lexUserAcro()||window.__LEX_USER__.email):null
+    window.__LEX_USER__?h("span",{style:{fontSize:"10px",color:"var(--text3)",whiteSpace:"nowrap",marginLeft:lastSyncTime?"0":"auto"},title:window.__LEX_USER__.email},_lexUserAcro()||window.__LEX_USER__.email):null,
+    _signOutBtn()   // v191
   );
   app.appendChild(hdr);
 
@@ -17375,7 +17440,8 @@ function renderPupilView(){
     h("span",{id:"staff-freshness",style:{fontSize:"10px",fontWeight:600,padding:"2px 7px",borderRadius:"10px",whiteSpace:"nowrap",marginLeft:"auto"}}),
     admin?h("a",{href:"#staff",style:{fontSize:"11px",color:"var(--text3)",textDecoration:"none",padding:"4px 8px",border:"1px solid var(--border)",borderRadius:"4px",whiteSpace:"nowrap"}},"Staff view ↗"):null,
     admin?h("a",{href:"#",style:{fontSize:"11px",color:"var(--text3)",textDecoration:"none",padding:"4px 8px",border:"1px solid var(--border)",borderRadius:"4px"}},"Admin ↗"):null,
-    who?h("span",{style:{fontSize:"10px",color:"var(--text3)",whiteSpace:"nowrap"},title:who.email+" — close the tab to sign out"},who.email):null
+    who?h("span",{style:{fontSize:"10px",color:"var(--text3)",whiteSpace:"nowrap"},title:who.email},who.email):null,
+    _signOutBtn()   // v191
   ));
   const wrap=h("div",{style:{padding:"16px",maxWidth:"640px",margin:"0 auto"}});
   app.appendChild(wrap);
@@ -17483,7 +17549,8 @@ function renderStaffView(){
     },"💾 Save now"),
     (isAdminUser()?h("a",{href:"#pupil",style:{fontSize:"11px",color:"var(--text3)",textDecoration:"none",padding:"4px 8px",border:"1px solid var(--border)",borderRadius:"4px",marginRight:"4px",whiteSpace:"nowrap"}},"Pupil view ↗"):null), // v158
     (isAdminUser()?h("a",{href:"#",style:{fontSize:"11px",color:"var(--text3)",textDecoration:"none",padding:"4px 8px",border:"1px solid var(--border)",borderRadius:"4px"}},"Admin ↗"):null), // v109: only admins see the route back to the editable app
-    window.__LEX_USER__?h("span",{style:{fontSize:"10px",color:"var(--text3)",whiteSpace:"nowrap"},title:window.__LEX_USER__.email+" — close the tab to sign out"},_lexUserAcro()||window.__LEX_USER__.email):null
+    window.__LEX_USER__?h("span",{style:{fontSize:"10px",color:"var(--text3)",whiteSpace:"nowrap"},title:window.__LEX_USER__.email},_lexUserAcro()||window.__LEX_USER__.email):null,
+    _signOutBtn()   // v191
   ));
 
   // Tab bar
