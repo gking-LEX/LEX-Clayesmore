@@ -3750,6 +3750,120 @@ function v190Tests() {
   t("a sync clash on the fixes is named in plain words", has('p==="_names"?"remembered name fixes"'));
 }
 
+function v191Tests() {
+  S("v191 — sign-in kept for 12 hours without use, across tabs and reloads");
+  // The real sign-in gate from the shipped page, run against fake storage and a fake clock.
+  // Invented accounts only.
+  const GATE = grab("(function(){\r\n  'use strict';\r\n  const CLIENT_ID", "})();\r\n</script>\r\n<!-- ====== END LEX SSO GATE", "sign-in gate").replace(/\r\n<\/script>[\s\S]*$/, "");
+  const CID = (/const CLIENT_ID = '([^']+)'/.exec(GATE) || [])[1];
+  const H = 3600 * 1000;
+  const mkStore = (blocked) => { const m = new Map(); return { get size() { return m.size; },
+    getItem: k => { if (blocked) throw new Error("blocked"); return m.has(k) ? m.get(k) : null; },
+    setItem: (k, v) => { if (blocked) throw new Error("blocked"); m.set(k, String(v)); },
+    removeItem: k => { if (blocked) throw new Error("blocked"); m.delete(k); } }; };
+  // One "tab": its own sessionStorage, the browser's shared localStorage, the shared clock.
+  const tab = (B, opts) => {
+    opts = opts || {};
+    const ev = {}, intervals = [];
+    const T = { reloads: 0, gate: false, err: "", ev, intervals, ss: opts.ss || mkStore(opts.ssBlocked) };
+    const win = { localStorage: B.ls, sessionStorage: T.ss, location: { reload() { T.reloads++; } },
+      addEventListener(n, f) { (ev[n] = ev[n] || []).push(f); } };
+    const doc = { visibilityState: "visible", open() { T.gate = true; }, write() {}, close() {},
+      addEventListener(n, f) { (ev["doc:" + n] = ev["doc:" + n] || []).push(f); },
+      getElementById() { return { set textContent(v) { T.err = v; }, style: {} }; } };
+    const D = { now: () => B.now };
+    new Function("window", "document", "sessionStorage", "setInterval", "Date", "fetch", GATE)(
+      win, doc, T.ss, f => intervals.push(f), D, () => Promise.resolve());
+    T.win = win; T.user = win.__LEX_USER__ || null;
+    T.fire = n => (ev[n] || []).forEach(f => f({}));
+    T.tick = () => intervals.forEach(f => f());
+    T.storageEvent = () => (ev.storage || []).forEach(f => f({ key: "__lex_auth_v1__" }));
+    return T;
+  };
+  const b64 = o => Buffer.from(JSON.stringify(o)).toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  const jwt = (B, o) => "x." + b64(Object.assign({ iss: "https://accounts.google.com", aud: CID, hd: "clayesmore.com", email_verified: true,
+    email: "a.teacher@clayesmore.com", name: "A Teacher", iat: Math.floor(B.now / 1000), exp: Math.floor(B.now / 1000) + 3600 }, o || {})) + ".sig";
+  const browser = (lsBlocked) => ({ ls: mkStore(lsBlocked), now: Date.UTC(2027, 0, 9, 8, 0) });
+  const stored = B => JSON.parse(B.ls.getItem("__lex_auth_v1__") || "null");
+  const signIn = (B, o) => { const T = tab(B); T.win.__LEX_HANDLE_CREDENTIAL__({ credential: jwt(B, o) }); return T; };
+
+  let B = browser();
+  let T = tab(B);
+  t("not signed in: the sign-in page, nobody signed in", T.gate && !T.user);
+  T = signIn(B);
+  t("signing in keeps the sign-in for the browser, stamped with the time of use", stored(B) && stored(B).email === "a.teacher@clayesmore.com" && stored(B).last === B.now && T.reloads === 1);
+  t("…and does not depend on Google's one-hour token expiry", !("exp" in stored(B)));
+  B.now += 2 * H;
+  T = tab(B);
+  t("THE REPORT: reloading two hours later (past the token's hour) stays signed in", !T.gate && T.user && T.user.email === "a.teacher@clayesmore.com");
+  t("a new tab (its own sessionStorage) is signed in too", (() => { const T2 = tab(B); return !T2.gate && !!T2.user; })());
+  B.now += 11 * H;
+  T = tab(B);
+  t("11 hours unused, then a reload: still signed in, and the clock restarts", !T.gate && stored(B).last === B.now);
+  B.now += 11 * H;
+  t("…so 22 hours after signing in, with use in between, still signed in", !tab(B).gate);
+  B.now += 12 * H + 1000;
+  T = tab(B);
+  t("12 hours unused: signed out, and the stored sign-in removed", T.gate && !T.user && stored(B) === null);
+
+  // An open page.
+  B = browser(); signIn(B); T = tab(B);
+  B.now += 30 * 1000; T.fire("pointerdown");
+  t("use within a minute is not written again (once a minute at most)", stored(B).last === B.now - 30 * 1000);
+  B.now += 31 * 1000; T.fire("keydown");
+  t("…and after a minute it is", stored(B).last === B.now);
+  B.now += 6 * H; T.fire("doc:visibilitychange");
+  t("coming back to the tab counts as use", stored(B).last === B.now);
+  B.now += 12 * H + 1000; T.tick();
+  t("a page left open and unused for 12 hours signs itself out (the shared-computer case)", T.reloads === 1 && stored(B) === null);
+  B = browser(); signIn(B); T = tab(B);
+  B.now += 13 * H; T.fire("pointerdown");
+  t("…and the first click after 12 hours unused signs out rather than carrying on", T.reloads === 1 && stored(B) === null);
+
+  // Sign out, other tabs, another person.
+  B = browser(); signIn(B); T = tab(B); const other = tab(B);
+  T.win.lexSignOut();
+  t("Sign out removes the sign-in and reloads", stored(B) === null && T.reloads === 1);
+  other.storageEvent();
+  t("…and the other tabs follow", other.reloads === 1);
+  B = browser(); signIn(B); T = tab(B);
+  // In another tab: Sign out, then someone else signs in.
+  B.ls.setItem("__lex_auth_v1__", JSON.stringify(Object.assign(stored(B), { email: "b.teacher@clayesmore.com", name: "B" })));
+  T.storageEvent();
+  t("another person signing in on this browser: an open tab reloads rather than acting as the first person", T.reloads === 1);
+
+  // Rejected sessions.
+  const reject = (label, sess) => { const B2 = browser(); B2.ls.setItem("__lex_auth_v1__", JSON.stringify(sess(B2))); const T2 = tab(B2); t(label, T2.gate && !T2.user && stored(B2) === null); };
+  reject("another Google domain is refused", B2 => ({ email: "x@other.org", hd: "other.org", aud: CID, last: B2.now }));
+  reject("another app's sign-in is refused", B2 => ({ email: "x@clayesmore.com", hd: "clayesmore.com", aud: "someone-else", last: B2.now }));
+  reject("a time of use in the future (clock put back) is refused", B2 => ({ email: "x@clayesmore.com", hd: "clayesmore.com", aud: CID, last: B2.now + 5 * H }));
+  reject("no time of use is refused", B2 => ({ email: "x@clayesmore.com", hd: "clayesmore.com", aud: CID, exp: B2.now / 1000 + 9 * H }));
+  {
+    const B3 = browser(); const T3 = tab(B3);
+    T3.win.__LEX_HANDLE_CREDENTIAL__({ credential: jwt(B3, { hd: "gmail.com" }) });
+    t("signing in with another domain is still refused", !!T3.err && stored(B3) === null && T3.reloads === 0);
+  }
+
+  // Tabs signed in before v191, and browsers that block storage.
+  B = browser();
+  let ss = mkStore(); ss.setItem("__lex_auth_v1__", JSON.stringify({ email: "a.teacher@clayesmore.com", name: "A", hd: "clayesmore.com", aud: CID, exp: B.now / 1000 + 600, iat: 1 }));
+  T = tab(B, { ss });
+  t("a tab signed in before v191 carries on, and its sign-in moves to the shared store", !T.gate && T.user && stored(B) && stored(B).last === B.now && ss.getItem("__lex_auth_v1__") === null);
+  B = browser();
+  ss = mkStore(); ss.setItem("__lex_auth_v1__", JSON.stringify({ email: "a.teacher@clayesmore.com", hd: "clayesmore.com", aud: CID, exp: B.now / 1000 - 1 }));
+  t("…unless its token had already expired", tab(B, { ss }).gate);
+  B = browser(true);
+  T = signIn(B);
+  t("browser blocks localStorage: signed in for this tab (sessionStorage), as before", T.reloads === 1 && JSON.parse(T.ss.getItem("__lex_auth_v1__")).last === B.now);
+  t("…and that tab stays signed in on reload", !tab(B, { ss: T.ss }).gate);
+  B = browser(true);
+  T = tab(B, { ssBlocked: true }); T.win.__LEX_HANDLE_CREDENTIAL__({ credential: jwt(B) });
+  t("browser blocks all storage: says so instead of looping back to the sign-in page", T.reloads === 0 && /blocking site storage/.test(T.err));
+
+  t("every screen that shows who is signed in has a Sign out button", (src.match(/_signOutBtn\(\),? +\/\/ v191/g) || []).length === 4);
+  t("nothing still says closing the tab signs you out", !has("close the tab to sign out"));
+}
+
 // ── summary ──────────────────────────────────────────────────────────────────
 (async () => {
   try { await p0Tests(); }
@@ -3782,6 +3896,8 @@ function v190Tests() {
   catch (e) { fail++; failures.push("v189 → the tests threw: " + e.message); console.log("  FAIL  the v189 tests threw — " + (e.stack || e)); }
   try { v190Tests(); }
   catch (e) { fail++; failures.push("v190 → the tests threw: " + e.message); console.log("  FAIL  the v190 tests threw — " + (e.stack || e)); }
+  try { v191Tests(); }
+  catch (e) { fail++; failures.push("v191 → the tests threw: " + e.message); console.log("  FAIL  the v191 tests threw — " + (e.stack || e)); }
   try { await v186Tests(); }
   catch (e) { fail++; failures.push("v186 → the tests threw: " + e.message); console.log("  FAIL  the v186 tests threw — " + (e.stack || e)); }
   try { await blockTests(); }
