@@ -13,7 +13,7 @@
 // banner on every screen. After a reload into a current copy the list is shown, not lost.
 (function(W){
   'use strict';
-  var V=191;                                    // = CURRENT_VERSION without the "v" (lex-tests checks)
+  var V=192;                                    // = CURRENT_VERSION without the "v" (lex-tests checks)
   var JKEY='lex12-blockedwrites',MAXJ=300;
   var AUDIT=/\/rest\/v1\/(lex_log|lex_signins)(\?|$)/;   // the database records the version, never refuses
   var NOISE=/-(presence|appversion|synctest)/;           // lex_data keys that are nobody's edits
@@ -554,8 +554,14 @@ tr:hover td{background:var(--surface2);}
 .actcal-chip{font-family:var(--mono);padding:0 3px;border-radius:3px;background:var(--surface3);color:var(--text2);white-space:nowrap;}
 .actcal-chip.lead{font-weight:700;color:var(--text);background:var(--surface);border:1px solid var(--border2);}
 .actcal-pupils{font-size:0.92em;font-weight:600;margin-top:2px;}
+/* v192: a split activity's staff, one line per session */
+.actcal-sess{display:flex;flex-wrap:wrap;gap:2px 3px;align-items:baseline;margin-top:2px;}
+.actcal-sess+.actcal-sess{border-top:1px dashed var(--border2);padding-top:2px;}
+.actcal-sess-lbl{font-weight:700;white-space:nowrap;margin-right:1px;}
 /* v86: calendar scroll containers fit the viewport so the horizontal scrollbar is reachable on open */
-.cal-scroll{max-height:calc(100vh - 230px);}
+/* v192: reaching the end of the table no longer scrolls the page on, which slid the table
+   (and its date row) up under the top bar */
+.cal-scroll{max-height:calc(100vh - 230px);overscroll-behavior:contain;}
 tr:hover .sticky-l{background:var(--surface2);}
 
 /* Form controls */
@@ -1156,7 +1162,7 @@ function buildExcelFilterPopup(opts){
 //   SYSTEM_YEAR_LABEL = "2026-27"
 //   PLANNING_YEAR_MODE = true  (shows yellow "Planning Year — not yet active" banner)
 //   LS_PREFIX = "lex12-"
-const CURRENT_VERSION = 'v191';
+const CURRENT_VERSION = 'v192';
 const DEBUG=false; // v121: gate verbose logs; console.error/warn stay live
 function dlog(){ if(DEBUG){ try{ console.log.apply(console,arguments); }catch(_){} } }
 // ── Admin allow-list (v109) ───────────────────────────────
@@ -5497,6 +5503,9 @@ function actStaffCellModel(a,di,keys){
   const people=new Map();
   runs.forEach(S=>per[S].forEach((lead,code)=>{const p=people.get(code)||{code,lead:false,sess:[]};p.lead=p.lead||lead;p.sess.push(S);people.set(code,p);}));
   const list=[...people.values()].sort((x,y)=>(y.lead-x.lead)||x.code.localeCompare(y.code));
+  // v192: each session's own list, lead first, and what that session is called.
+  sessions.forEach(se=>{se.comp=compFor[se.sess];
+    se.staff=[...per[se.sess].entries()].map(([code,lead])=>({code,lead})).sort((x,y)=>(y.lead-x.lead)||x.code.localeCompare(y.code));});
   return {split,runs,need,sessions,staff:list,total:list.length,short:need>0&&sessions.some(s=>s.n<need)};
 }
 function _actStaffCountText(sm){
@@ -5505,8 +5514,27 @@ function _actStaffCountText(sm){
   return fmt(sm.sessions[0]?sm.sessions[0].n:0)+" staff";
 }
 let _actCalCountsOnly=false;try{_actCalCountsOnly=localStorage.getItem("lex12-actcal-counts")==="1";}catch(_){}
+// v192: a split activity's cell listed everyone once, marking some "·P1" or "·P4" and leaving
+// staff on both unmarked, so who was where had to be worked out (Gideon, 10 Dec). A split, or
+// any activity where someone is on one session only, now has a line per session: P1 and its
+// count, then everyone on P1 (lead first, bold); the same for P4. Staff on both appear on both.
+function _actStaffBySession(sm){return !_actCalCountsOnly&&sm.total>0&&sm.sessions.length>1&&(sm.split||sm.staff.some(p=>p.sess.length<sm.runs.length));}
 function _actStaffCell(sm){
   const box=h("div",{className:"actcal-staff"});
+  if(_actStaffBySession(sm)){
+    sm.sessions.forEach(se=>{
+      const lbl=se.sess==="A"?"P1":"P4",short=sm.need>0&&se.n<sm.need;
+      const line=h("div",{className:"actcal-sess"});
+      line.appendChild(h("span",{className:"actcal-sess-lbl",style:{color:short?"var(--red)":sm.need?"var(--green)":"var(--text2)"},
+        title:lbl+(se.comp?": "+se.comp:"")+" — "+se.n+" staff"+(sm.need?" (need "+sm.need+")"+(short?" — short":""):"")},
+        lbl+" "+(sm.need?se.n+"/"+sm.need:se.n)));
+      se.staff.forEach(p=>{const s=staff.find(x=>x.c===p.code);
+        line.appendChild(h("span",{className:"actcal-chip"+(p.lead?" lead":""),title:(s?s.n:p.code)+(p.lead?" — lead":"")+" — "+lbl},p.code));});
+      if(!se.staff.length)line.appendChild(h("span",{style:{color:"var(--amber)"}},"nobody"));
+      box.appendChild(line);
+    });
+    return box;
+  }
   const col=sm.short?"var(--red)":sm.total?(sm.need?"var(--green)":"var(--text2)"):"var(--amber)";
   box.appendChild(h("div",{className:"actcal-count",style:{color:col},
     title:sm.need?"Staff needed per session: "+sm.need+(sm.short?" — short":" — covered"):"No staff-needed number set (Settings → Activities)"},
@@ -5798,6 +5826,51 @@ function rebuildAdminPreserveScroll(){
   scrollPreservingRender();
 }
 // v86: size a calendar scroll container so its bottom (and horizontal scrollbar) stays within the viewport
+// v192: the years an activity is for, however its Years field was typed. "9, 10", "9-13",
+// "Y10/Y11", "Y10 Y12 Y13" and "9 10 11 12 13" are all in use. Empty = open to every year.
+function _actYearSet(a){
+  const out=new Set();
+  String((a&&a.yg)||"").replace(/(\d{1,2})\s*[-–]\s*(\d{1,2})/g,(m,f,t)=>{for(let n=+f;n<=+t&&n-f<20;n++)out.add(n);return " ";})
+    .replace(/\d{1,2}/g,m=>{out.add(+m);return m;});
+  return out;
+}
+// v192: which activities the Activities calendar shows. dis: the dates shown (null = all, and
+// then every activity, dated or not, as before). year: null = every year. An activity is shown
+// if it runs on a shown date or has a per-date entry on one (pdCount: "di\u0001name" → n).
+function _actCalFilter(list,dis,year,pdCount){
+  return list.filter(a=>{
+    if(year!=null){const ys=_actYearSet(a);if(ys.size&&!ys.has(year))return false;}
+    if(!dis)return true;
+    if((a.di||[]).some(d=>dis.has(d)))return true;
+    for(const d of dis)if(pdCount&&pdCount[d+"\u0001"+a.n])return true;
+    return false;
+  });
+}
+function _actCalPref(k,v){
+  const key="lex12-actcal-"+k;
+  try{if(v===undefined)return localStorage.getItem(key)||"";localStorage.setItem(key,v);}catch(_){}
+  return v||"";
+}
+// v192: a calendar's header rows stay in view. Both rows used to stick at the top of the table,
+// so the dates row covered the half-term row and cells showed through beneath it. And once
+// the page itself had scrolled (scrolling on past the end of the table, or over the page
+// heading), the table's top slid under LEX's sticky top bar and tabs, taking the dates with
+// it: a sticky header inside a scrolling box cannot see the page's bars. Each row now sticks
+// below the one above, and the whole header sits below the bars when they overlap the table.
+function _stickCalHead(wrap){
+  if(!wrap||!wrap.isConnected)return;
+  const tb=wrap.querySelector("table");const rows=tb&&tb.tHead?[...tb.tHead.rows]:[];if(!rows.length)return;
+  const bar=document.querySelector(".nav")||document.querySelector(".topbar");
+  const barBottom=bar?bar.getBoundingClientRect().bottom:0;
+  let top=Math.max(0,Math.round(barBottom-wrap.getBoundingClientRect().top));
+  rows.forEach(tr=>{[...tr.cells].forEach(c=>{c.style.top=top+"px";});top+=Math.round(tr.getBoundingClientRect().height);});
+  if(!window._calHeadBound){
+    window._calHeadBound=true;
+    const all=()=>document.querySelectorAll(".cal-scroll").forEach(_stickCalHead);
+    window.addEventListener("scroll",all,{passive:true});
+    window.addEventListener("resize",all);
+  }
+}
 function _fitCalScroll(elm){
   if(!window._calScrollResizeBound){
     window._calScrollResizeBound=true;
@@ -6721,9 +6794,31 @@ function renderActCal(el){
     _actCalCountsOnly=v;try{localStorage.setItem("lex12-actcal-counts",v?"1":"0");}catch(_){}
     const m=document.querySelector(".main");if(m){m.innerHTML="";renderActCal(m);}}},l)));
   el.appendChild(_viewBar);
+  // v192: narrow by term and year, now there are 130+ activities and a year of dates.
+  const _rerender=()=>{const m=document.querySelector(".main");if(m){m.innerHTML="";renderActCal(m);}};
+  let _acTerm=_actCalPref("term");
+  if(!_acTerm||(_acTerm!=="__ALL__"&&!_termsPresent().includes(_acTerm)))_acTerm=allocTerm()||_currentTermGuess();
+  const _termBar=buildTermQuickBar(_acTerm,v=>{_actCalPref("term",v);_rerender();});
+  if(_termBar)el.appendChild(_termBar);
+  const _years=[...new Set([].concat(...acts.map(a=>[..._actYearSet(a)])))].filter(n=>n>=7&&n<=13).sort((x,y)=>x-y);
+  let _acYear=_actCalPref("yg")||"__ALL__";if(_acYear!=="__ALL__"&&!_years.includes(+_acYear))_acYear="__ALL__";
+  const _sortedDIs=_visibleDateIndices(_acTerm);
+  const _shownDis=new Set(_sortedDIs);
+  const _shownActs=_actCalFilter(acts,_acTerm==="__ALL__"?null:_shownDis,_acYear==="__ALL__"?null:+_acYear,_pdCount);
+  if(_years.length>1){
+    const yb=h("div",{className:"flex mb-8",style:{gap:"4px",flexWrap:"wrap",alignItems:"center"}});
+    yb.appendChild(h("span",{style:{fontSize:"10px",color:"var(--text3)",marginRight:"2px"}},"Year:"));
+    const mk=(val,label)=>{const on=String(_acYear)===String(val);
+      return h("button",{className:"btn btn-xs "+(on?"btn-primary":"btn-ghost"),style:{fontWeight:on?700:400},
+        onClick:()=>{if(!on){_actCalPref("yg",String(val));_rerender();}}},label);};
+    _years.forEach(n=>yb.appendChild(mk(n,"Y"+n)));
+    yb.appendChild(mk("__ALL__","All"));
+    yb.appendChild(h("span",{style:{fontSize:"10px",color:"var(--text3)",marginLeft:"4px"}},
+      _shownActs.length+" of "+acts.length+" activities"+(_acYear!=="__ALL__"?" open to Y"+_acYear:"")+(_acTerm!=="__ALL__"?" running in "+_acTerm:"")));
+    el.appendChild(yb);
+  }
 
   // Group sorted date indices by half-term for column group headers
-  const _sortedDIs=sortedDateIndices();
   const _htGroups=[];
   _sortedDIs.forEach(di=>{
     const hh=(dates[di]&&dates[di].half)||"";
@@ -6760,7 +6855,7 @@ function renderActCal(el){
   // Row 2: individual date column headers
   const hr2=h("tr");
   // v185: activities with fewer staff than needed, per date, in the header.
-  const _shortByDi={};_sortedDIs.forEach(di=>{_shortByDi[di]=acts.filter(a=>(a.di||[]).includes(di)&&actStaffCellModel(a,di,_saKeys[di]||[]).short).length;});
+  const _shortByDi={};_sortedDIs.forEach(di=>{_shortByDi[di]=_shownActs.filter(a=>(a.di||[]).includes(di)&&actStaffCellModel(a,di,_saKeys[di]||[]).short).length;});   // v192: of those shown
   _sortedDIs.forEach(di=>{
     const d=dates[di];
     const isSpecialDay=d.note&&(d.note.toLowerCase().includes("open")||d.note.toLowerCase().includes("morning")||d.note.toLowerCase().includes("exeat")||d.note.toLowerCase().includes("prep")||d.note.toLowerCase().includes("event")||d.note.toLowerCase().includes("speech")||d.note.toLowerCase().includes("sports"));
@@ -6769,7 +6864,7 @@ function renderActCal(el){
     if(d.note){
       thContent.push(h("div",{title:d.note,style:{fontSize:"8px",color:"var(--amber)",marginTop:"1px",cursor:"help"}},isSpecialDay?"⚠️ "+d.note.slice(0,16)+(d.note.length>16?"…":""):"📌 "+d.note.slice(0,12)+(d.note.length>12?"…":"")));
     }
-    if(_shortByDi[di])thContent.push(h("div",{title:"Activities with fewer staff than needed on this date",style:{fontSize:"0.9em",color:"var(--red)",fontWeight:700,marginTop:"1px"}},"⚠ "+_shortByDi[di]+" short"));
+    if(_shortByDi[di])thContent.push(h("div",{title:"Activities with fewer staff than needed on this date"+(_acYear!=="__ALL__"?" (of those shown)":""),style:{fontSize:"0.9em",color:"var(--red)",fontWeight:700,marginTop:"1px"}},"⚠ "+_shortByDi[di]+" short"));
     hr2.appendChild(h("th",{style:{
       minWidth:"7em",maxWidth:"10em",textAlign:"center",verticalAlign:"bottom",padding:"2px 3px",
       background:isSpecialDay?"var(--amber-soft, #fff9e6)":"",
@@ -6780,7 +6875,7 @@ function renderActCal(el){
 
   // ── tbody ──────────────────────────────────────────────────────
   const tbody=h("tbody",null);
-  const sortedActs=[...acts].sort((a,b)=>a.n.localeCompare(b.n));
+  const sortedActs=[..._shownActs].sort((a,b)=>a.n.localeCompare(b.n));   // v192: filtered
   const allocByActHalf=getAllocByActHalf();
   const countByActDate=getCountPerActDate();
 
@@ -6866,7 +6961,9 @@ function renderActCal(el){
     tbody.appendChild(tr);
   });
   tbl.appendChild(tbody);wrap.appendChild(tbl);el.appendChild(wrap);
-  el.appendChild(h("div",{style:{fontSize:"11px",color:"var(--text3)",marginTop:"6px"}},"Each date shows the staff count (as on/needed when Staff needed is set in Settings → Activities; red = short, green = covered), every member of staff (lead first, in bold; ·P1/·P4 = that session only), then pupils/places. Cap cell shows S1/S2 alloc below. Half-term groups shown in column headers."));
+  if(!sortedActs.length)wrap.appendChild(h("div",{style:{padding:"12px",fontSize:"12px",color:"var(--text3)"}},"No activities match this term and year."));
+  requestAnimationFrame(()=>_stickCalHead(wrap));   // v192
+  el.appendChild(h("div",{style:{fontSize:"11px",color:"var(--text3)",marginTop:"6px"}},"Each date shows the staff count (as on/needed when Staff needed is set in Settings → Activities; red = short, green = covered), every member of staff (lead first, in bold), then pupils/places. A split activity, or one where someone is on one session only, has a line for P1 and a line for P4, each with its own count. Cap cell shows S1/S2 alloc below. Half-term groups shown in column headers."));
 }
 
 

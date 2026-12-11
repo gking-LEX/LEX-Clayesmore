@@ -3394,7 +3394,7 @@ function v185Tests() {
   const cell = grab("function _actStaffCell(sm){", "\r\n}", "_actStaffCell");
   t("the calendar cell uses the model, and shows every code (no five-code cut-off)", has("const sm=actStaffCellModel(a,di,_saKeys[di]||[]); // v185") && !has("staffOnDate.slice(0,5)") && /sm\.staff\.forEach/.test(cell));
   t("its text is sized in em, so Settings → Text Size reaches it", has(".actcal-staff{font-size:0.92em;") && !/fontSize:"\d+px"/.test(cell));
-  t("each date header counts the activities short that day, and shows it", has("_shortByDi[di]=acts.filter(a=>(a.di||[]).includes(di)&&actStaffCellModel(a,di,_saKeys[di]||[]).short).length;") && has('if(_shortByDi[di])thContent.push(h("div",'));
+  t("each date header counts the activities short that day, and shows it", has("_shortByDi[di]=_shownActs.filter(a=>(a.di||[]).includes(di)&&actStaffCellModel(a,di,_saKeys[di]||[]).short).length;")   /* v192: of the activities shown */ && has('if(_shortByDi[di])thContent.push(h("div",'));
 }
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -3864,6 +3864,73 @@ function v191Tests() {
   t("nothing still says closing the tab signs you out", !has("close the tab to sign out"));
 }
 
+function v192Tests() {
+  S("v192 — Activities calendar: dates stay in view, P1/P4 staff per line, term and year filters");
+  // Invented staff codes and activity names only.
+  const Y = new Function(grab("function _actYearSet(a){", "\r\n}", "_actYearSet") + "\n" + grab("function _actCalFilter(list,dis,year,pdCount){", "\r\n}", "_actCalFilter") +
+    "\nreturn {_actYearSet,_actCalFilter};")();
+  const ys = s => [...Y._actYearSet({ yg: s })].sort((a, b) => a - b).join(",");
+  t("years read from every way they are typed", ys("9, 10, 11") === "9,10,11" && ys("9-13") === "9,10,11,12,13" && ys("Y10/Y11") === "10,11" &&
+    ys("Y10/ Y11") === "10,11" && ys("Y10 Y12 Y13") === "10,12,13" && ys("9 10 11 12 13 ") === "9,10,11,12,13" && ys("12,13") === "12,13" && ys("10-13") === "10,11,12,13");
+  t("no years typed = open to every year", ys("") === "" && ys(undefined) === "");
+  const acts = [{ n: "Alpha", yg: "9-13", di: [0, 1] }, { n: "Bravo", yg: "Y10/Y11", di: [2] }, { n: "Charlie", yg: "13", di: [0] },
+    { n: "Delta", yg: "", di: [3] }, { n: "Echo", yg: "10", di: [] }];
+  const names = r => r.map(a => a.n).join(",");
+  t("every year, every date: every activity, undated ones too (as before)", names(Y._actCalFilter(acts, null, null, {})) === "Alpha,Bravo,Charlie,Delta,Echo");
+  t("Year 10: only activities open to Year 10, however typed (and those open to all)", names(Y._actCalFilter(acts, null, 10, {})) === "Alpha,Bravo,Delta,Echo");
+  t("a term: only activities running on its dates", names(Y._actCalFilter(acts, new Set([2, 3]), null, {})) === "Bravo,Delta");
+  t("…or with a per-date entry on one of them", names(Y._actCalFilter(acts, new Set([2, 3]), null, { "3\u0001Echo": 4 })) === "Bravo,Delta,Echo");
+  t("term and year together", names(Y._actCalFilter(acts, new Set([0, 1]), 13, {})) === "Alpha,Charlie");
+
+  // The cell: a line per session.
+  const C = (countsOnly) => new Function("staff", "h", `let _actCalCountsOnly=${!!countsOnly};` +
+    grab("function _actStaffBySession(sm){", "\r\n", "_actStaffBySession") + "\n" + grab("function _actStaffCountText(sm){", "\r\n}", "_actStaffCountText") + "\n" + grab("function _actStaffCell(sm){", "\r\n}", "_actStaffCell") +
+    "\nreturn _actStaffCell;")([{ c: "AAA", n: "A Person" }], (tag, attrs, ...ch) => ({ tag, attrs: attrs || {}, ch: ch.flat(Infinity).filter(x => x != null && x !== false),
+      appendChild(x) { this.ch.push(x); } }));
+  const text = n => typeof n === "string" || typeof n === "number" ? String(n) : (n.ch || []).map(text).join(" ");
+  const lines = n => n.ch.filter(x => x.attrs && x.attrs.className === "actcal-sess").map(l => text(l).replace(/\s+/g, " ").trim());
+  const sm = { split: true, runs: ["A", "B"], need: 0, total: 5, short: false,
+    staff: [{ code: "LDA", lead: true, sess: ["A", "B"] }, { code: "LDB", lead: true, sess: ["A"] }, { code: "BTH", lead: false, sess: ["A", "B"] }, { code: "ONE", lead: false, sess: ["A"] }, { code: "FOU", lead: false, sess: ["B"] }],
+    sessions: [{ sess: "A", n: 4, comp: "Careers", staff: [{ code: "LDA", lead: true }, { code: "LDB", lead: true }, { code: "BTH", lead: false }, { code: "ONE", lead: false }] },
+               { sess: "B", n: 3, comp: "Study", staff: [{ code: "LDA", lead: true }, { code: "BTH", lead: false }, { code: "FOU", lead: false }] }] };
+  let L = lines(C()(sm));
+  t("a split shows a P1 line and a P4 line, each with its count and its staff", L.length === 2 && L[0] === "P1 4 LDA LDB BTH ONE" && L[1] === "P4 3 LDA BTH FOU", JSON.stringify(L));
+  t("…no more ·P1/·P4 suffixes to decode", !JSON.stringify(L).includes("·"));
+  t("…staff on both sessions appear on both lines", L[0].includes("BTH") && L[1].includes("BTH"));
+  const leadChip = C()(sm).ch[0].ch.find(x => x.attrs && /lead/.test(x.attrs.className || ""));
+  t("…leads first and marked as lead", leadChip && text(leadChip) === "LDA");
+  const sm2 = JSON.parse(JSON.stringify(sm)); sm2.need = 4; sm2.short = true;
+  const lbl = C()(sm2).ch[1].ch[0];
+  t("with staff needed set, each line shows on/needed and turns red when that session is short", text(lbl) === "P4 3/4" && /red/.test(lbl.attrs.style.color));
+  const sm3 = JSON.parse(JSON.stringify(sm2)); sm3.sessions[1].staff = []; sm3.sessions[1].n = 0;
+  t("a session with nobody says so", lines(C()(sm3))[1] === "P4 0/4 nobody");
+  const whole = { split: false, runs: ["A", "B"], need: 0, total: 2, short: false, staff: [{ code: "AAA", lead: true, sess: ["A", "B"] }, { code: "BBB", lead: false, sess: ["A", "B"] }],
+    sessions: [{ sess: "A", n: 2, staff: [] }, { sess: "B", n: 2, staff: [] }] };
+  t("a whole-day activity with everyone on both sessions keeps the single list", lines(C()(whole)).length === 0);
+  t("Count only still shows just the counts", lines(C(true)(sm)).length === 0 && /P1 4 · P4 3/.test(text(C(true)(sm))));
+
+  // The model gives each session its own list.
+  t("the model lists each session's staff, lead first, with the session's name", has("se.staff=[...per[se.sess].entries()]") && has("se.comp=compFor[se.sess];"));
+
+  // Sticky header.
+  const SH = new Function("document", "window", grab("function _stickCalHead(wrap){", "\r\n}", "_stickCalHead") + "\nreturn _stickCalHead;");
+  const mkRow = (hgt, n) => ({ cells: Array.from({ length: n }, () => ({ style: {} })), getBoundingClientRect: () => ({ height: hgt }) });
+  const head = (wrapTop, barBottom) => {
+    const rows = [mkRow(20, 3), mkRow(34, 5)];
+    const wrap = { isConnected: true, getBoundingClientRect: () => ({ top: wrapTop }), querySelector: () => ({ tHead: { rows } }) };
+    const win = { _calHeadBound: true };
+    SH({ querySelector: s => s === ".nav" ? { getBoundingClientRect: () => ({ bottom: barBottom }) } : null }, win)(wrap);
+    return rows.map(r => r.cells.map(c => c.style.top));
+  };
+  let tops = head(245, 90);
+  t("the dates row sticks below the half-term row, not on top of it", tops[0].every(v => v === "0px") && tops[1].every(v => v === "20px"), JSON.stringify(tops));
+  tops = head(-10, 90);
+  t("page scrolled so the table's top is under the top bar: the header sits just below the bar", tops[0][0] === "100px" && tops[1][0] === "120px", JSON.stringify(tops));
+  t("reaching the end of the table no longer scrolls the page", has(".cal-scroll{max-height:calc(100vh - 230px);overscroll-behavior:contain;}"));
+  t("the calendar fixes its header once drawn", has("requestAnimationFrame(()=>_stickCalHead(wrap));   // v192"));
+  t("the term starts on the term being allocated", has("_acTerm=allocTerm()||_currentTermGuess();"));
+}
+
 // ── summary ──────────────────────────────────────────────────────────────────
 (async () => {
   try { await p0Tests(); }
@@ -3898,6 +3965,8 @@ function v191Tests() {
   catch (e) { fail++; failures.push("v190 → the tests threw: " + e.message); console.log("  FAIL  the v190 tests threw — " + (e.stack || e)); }
   try { v191Tests(); }
   catch (e) { fail++; failures.push("v191 → the tests threw: " + e.message); console.log("  FAIL  the v191 tests threw — " + (e.stack || e)); }
+  try { v192Tests(); }
+  catch (e) { fail++; failures.push("v192 → the tests threw: " + e.message); console.log("  FAIL  the v192 tests threw — " + (e.stack || e)); }
   try { await v186Tests(); }
   catch (e) { fail++; failures.push("v186 → the tests threw: " + e.message); console.log("  FAIL  the v186 tests threw — " + (e.stack || e)); }
   try { await blockTests(); }
