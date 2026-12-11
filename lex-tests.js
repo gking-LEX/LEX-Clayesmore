@@ -3985,6 +3985,40 @@ function v193Tests() {
   t("…and not one closed to Year 10, nor a full one", !sugg.split(",").includes("Kayak Six") && !sugg.split(",").includes("Kayak"), sugg);
 }
 
+function v194Tests() {
+  S("v194 — Activity families: a leading \"The\" is not the family");
+  // Invented activity names and addresses only (public repository).
+  const W = V162({ dates: [{ full: "05/09/2026", half: "A1" }], acts: [] });
+  const rel = W._relatedAct;
+  t("two activities that both start \"The\" are not one family", !rel("The Musical", "The Art of Knitting") && !rel("The Art of Knitting", "The Musical"));
+  t("\"The\" and the next word still make a family", rel("The Musical", "The Musical Crew") && rel("the-musical", "The Musical (Band)"));
+  t("dropping \"The\" does not tie it to another activity on its next word", !rel("The Art of Knitting", "Art Studio") && !rel("The Musical", "Musical Theatre"));
+  t("a word that only starts with \"the\" is an ordinary first word", !rel("Theatre Club", "The Musical") && rel("Theatre Club", "Theatre Trips"));
+  t("a name that is only \"The\" is related to itself and to nothing else", rel("The", "The") && !rel("The", "The Musical"));
+  t("other families are as before", rel("Bake-Off K", "Bake-Off") && rel("Golf", "Golf Crane") && !rel("Cookery", "Bake-Off"));
+
+  // The engine's repeat rule: having done one "The ..." activity no longer makes a pupil a
+  // repeater for a different one.
+  const D = [{ full: "05/09/2026", half: "A1" }, { full: "12/09/2026", half: "A1" },
+             { full: "07/11/2026", half: "A2" }, { full: "14/11/2026", half: "A2" }];
+  const act = (n, cap, di) => ({ n, cap, di: di || [0, 1, 2, 3] });
+  const resp = (email, ts, a2) => ({ email, timestamp: ts, s1c1: "", s1c2: "", s1c3: "", c1: "", c2: "", c3: "",
+    s2c1: a2[0] || "", s2c2: a2[1] || "", s2c3: a2[2] || "" });
+  const row = (out, email) => out.res.find(r => ne(r.email) === email && r.half === "A2") || {};
+  const run = want => ENG({ dates: D, acts: [act("The Musical", 9, [0, 1]), act(want, 1, [2, 3]), act("Karting", 9)],
+    fd: [resp("first.pupil@example.org", "01/09/2026 09:00:00", [want, "Karting"]), resp("second.pupil@example.org", "02/09/2026 09:00:00", [want, "Karting"])],
+    ado: { "0|first.pupil@example.org": "The Musical", "1|first.pupil@example.org": "The Musical" } }).run();
+  let out = run("The Art of Knitting");
+  t("did The Musical in A1, chose The Art of Knitting first: not a repeat, so the earlier response gets the one place",
+    row(out, "first.pupil@example.org").alloc === "The Art of Knitting" && row(out, "second.pupil@example.org").alloc === "Karting",
+    row(out, "first.pupil@example.org").alloc + " / " + row(out, "second.pupil@example.org").alloc);
+  t("…and no repeat reason is recorded", !(row(out, "first.pupil@example.org").whyNot || []).some(w => /^repeat/.test(w.reason)));
+  out = run("The Musical Crew");
+  t("did The Musical, chose The Musical Crew: still a repeat, and waits behind the first-timer",
+    row(out, "second.pupil@example.org").alloc === "The Musical Crew" && row(out, "first.pupil@example.org").alloc === "Karting"
+    && (row(out, "first.pupil@example.org").whyNot || []).some(w => w.act === "The Musical Crew" && /^repeat/.test(w.reason)));
+}
+
 // ── summary ──────────────────────────────────────────────────────────────────
 (async () => {
   try { await p0Tests(); }
@@ -4023,6 +4057,8 @@ function v193Tests() {
   catch (e) { fail++; failures.push("v192 → the tests threw: " + e.message); console.log("  FAIL  the v192 tests threw — " + (e.stack || e)); }
   try { v193Tests(); }
   catch (e) { fail++; failures.push("v193 → the tests threw: " + e.message); console.log("  FAIL  the v193 tests threw — " + (e.stack || e)); }
+  try { v194Tests(); }
+  catch (e) { fail++; failures.push("v194 → the tests threw: " + e.message); console.log("  FAIL  the v194 tests threw — " + (e.stack || e)); }
   try { await v186Tests(); }
   catch (e) { fail++; failures.push("v186 → the tests threw: " + e.message); console.log("  FAIL  the v186 tests threw — " + (e.stack || e)); }
   try { await blockTests(); }
