@@ -685,6 +685,7 @@ const V162 = (w) => new Function("dates", "allocDateOverrides", "allocRes", "act
     grab("function _isOutOfSchool(v){", "\r\n", "_isOutOfSchool"),
     grab("function _actFamily(n){", "\r\n", "_actFamily"),
     grab("function _relatedAct(a,b){", "\r\n", "_relatedAct"),
+    grab("function _actYearSet(a){", "\r\n}", "_actYearSet"),
     grab("function _actOpenToYg(a,yg){", "\r\n}", "_actOpenToYg"),
     grab("function _choicesFor(fd,half){", "\r\n}", "_choicesFor"),
     grab("function _resolveChoice(raw){", "\r\n}", "_resolveChoice"),
@@ -978,6 +979,7 @@ var ENG_SRC = [
   grab("function _isOutOfSchool(v){", "\r\n", "_isOutOfSchool"),
   grab("function _actFamily(n){", "\r\n", "_actFamily"),
   grab("function _relatedAct(a,b){", "\r\n", "_relatedAct"),
+  grab("function _actYearSet(a){", "\r\n}", "_actYearSet"),
   grab("function _actOpenToYg(a,yg){", "\r\n}", "_actOpenToYg"),
   grab("function _choicesFor(fd,half){", "\r\n}", "_choicesFor"),
   grab("function _resolveChoice(raw){", "\r\n}", "_resolveChoice"),
@@ -3931,6 +3933,58 @@ function v192Tests() {
   t("the term starts on the term being allocated", has("_acTerm=allocTerm()||_currentTermGuess();"));
 }
 
+function v193Tests() {
+  S("v193 — Allocation report: an activity's Years read however they were typed");
+  // Invented activity names and addresses only (public repository).
+  const W = V162({ dates: [{ full: "05/09/2026", half: "A1" }], acts: [] });
+  const open = (yg, y) => W._actOpenToYg({ n: "Alpha", yg }, "Year " + y);
+  const only = (yg, ys) => [7, 8, 9, 10, 11, 12, 13].every(y => open(yg, y) === ys.includes(y));
+  t("\"Y10 Y11\": open to 10 and 11 only", only("Y10 Y11", [10, 11]));
+  t("\"Y10/Y11\": open to 10 and 11 only", only("Y10/Y11", [10, 11]));
+  t("\"Y10/ Y11\": open to 10 and 11 only", only("Y10/ Y11", [10, 11]));
+  t("\"Y10 Y12 Y13\": open to 10, 12 and 13, not 11", only("Y10 Y12 Y13", [10, 12, 13]));
+  t("\"9 10 11 12 13\": open to 9 to 13, not just 9", only("9 10 11 12 13", [9, 10, 11, 12, 13]));
+  t("ranges and comma lists read as before", only("9-13", [9, 10, 11, 12, 13]) && only("10-13", [10, 11, 12, 13]) && only("9, 10, 11", [9, 10, 11]) && only("12,13", [12, 13]));
+  t("a range typed with a dash from Word (9–12) is a range", only("9\u201312", [9, 10, 11, 12]));
+  t("no years typed, or none readable: open to every year", only("", [7, 8, 9, 10, 11, 12, 13]) && only("All", [7, 8, 9, 10, 11, 12, 13]));
+  t("no activity, or no year group: open (as before)", W._actOpenToYg(null, "Year 10") && W._actOpenToYg({ n: "Alpha", yg: "12" }, "") && W._actOpenToYg({ n: "Alpha", yg: "12" }, undefined));
+  t("a year group with no number in it: open (as before)", W._actOpenToYg({ n: "Alpha", yg: "12" }, "Unknown year"));
+  t("the year group may be stored as a bare number", W._actOpenToYg({ n: "Alpha", yg: "Y10/Y11" }, "10") && !W._actOpenToYg({ n: "Alpha", yg: "Y10/Y11" }, "12"));
+  // The report and the Activities calendar's year filter must agree on every format.
+  const Y = new Function(grab("function _actYearSet(a){", "\r\n}", "_actYearSet") + "\n" + grab("function _actCalFilter(list,dis,year,pdCount){", "\r\n}", "_actCalFilter") +
+    "\nreturn {_actCalFilter};")();
+  const forms = ["Y10 Y11", "Y10/Y11", "Y10/ Y11", "Y10 Y12 Y13", "9 10 11 12 13", "9-13", "9, 10, 11", "12,13", "", "13"];
+  const disagree = [];
+  forms.forEach(f => [7, 8, 9, 10, 11, 12, 13].forEach(y => {
+    if (open(f, y) !== (Y._actCalFilter([{ n: "Alpha", yg: f, di: [] }], null, y, {}).length === 1)) disagree.push(JSON.stringify(f) + " Y" + y); }));
+  t("the report and the Activities calendar agree on who an activity is open to", disagree.length === 0, disagree.join(", "));
+
+  // Where it shows: "Room now in" for a pupil left unmatched by the run.
+  const UM = w => new Function("W", `
+    let acts=W.acts,pupils=W.pupils,dates=W.dates,formData=W.fd,allocOverrides={},allocDateOverrides={},allocRes=W.res,
+        _findActFuzzyCache=null,_engMapCache=null;
+    const _actMap=new Map();acts.forEach(a=>_actMap.set(a.n,a));
+    function findActByName_exact(n){return _actMap.get(n)||null;}
+    function findPupilByEmail(e){return pupils.find(p=>normEmail(p.email)===normEmail(e))||null;}
+    ${ENG_SRC}
+    ${grab("function buildEngMap(){", "\r\n}", "buildEngMap")}
+    ${grab("function allocCountsOnDates(diList){", "\r\n}", "allocCountsOnDates")}
+    ${grab("function allocUnmatchedHelp(){", "\r\n}", "allocUnmatchedHelp")}
+    return allocUnmatchedHelp;`)(w);
+  const um = UM({
+    dates: [{ full: "05/09/2026", half: "A1" }, { full: "12/09/2026", half: "A1" }],
+    acts: [{ n: "Kayak", cap: 1, di: [0, 1], yg: "9-13" }, { n: "Kayak Club", cap: 6, di: [0, 1], yg: "Y10/Y11" },
+           { n: "Kayak Plus", cap: 6, di: [0, 1], yg: "Y10 Y12 Y13" }, { n: "Kayak Lite", cap: 6, di: [0, 1], yg: "9 10 11 12 13" },
+           { n: "Kayak Six", cap: 6, di: [0, 1], yg: "Y12 Y13" }],
+    pupils: [{ email: "pupil.a@example.org", yg: "Year 10" }, { email: "pupil.b@example.org", yg: "Year 10" }],
+    fd: [{ email: "pupil.a@example.org", s1c1: "Kayak", c1: "Kayak" }, { email: "pupil.b@example.org", s1c1: "Kayak", c1: "Kayak" }],
+    res: [{ email: "pupil.a@example.org", half: "A1", alloc: "Kayak", st: "1ST" }, { email: "pupil.b@example.org", half: "A1", alloc: "", st: "UNMATCHED", whyNot: [] }]
+  })();
+  const sugg = ((um[0] || {}).sugg || []).map(x => x.act).sort().join(",");
+  t("an unmatched Year 10 is offered every related activity open to Year 10, however its Years were typed", sugg === "Kayak Club,Kayak Lite,Kayak Plus", sugg);
+  t("…and not one closed to Year 10, nor a full one", !sugg.split(",").includes("Kayak Six") && !sugg.split(",").includes("Kayak"), sugg);
+}
+
 // ── summary ──────────────────────────────────────────────────────────────────
 (async () => {
   try { await p0Tests(); }
@@ -3967,6 +4021,8 @@ function v192Tests() {
   catch (e) { fail++; failures.push("v191 → the tests threw: " + e.message); console.log("  FAIL  the v191 tests threw — " + (e.stack || e)); }
   try { v192Tests(); }
   catch (e) { fail++; failures.push("v192 → the tests threw: " + e.message); console.log("  FAIL  the v192 tests threw — " + (e.stack || e)); }
+  try { v193Tests(); }
+  catch (e) { fail++; failures.push("v193 → the tests threw: " + e.message); console.log("  FAIL  the v193 tests threw — " + (e.stack || e)); }
   try { await v186Tests(); }
   catch (e) { fail++; failures.push("v186 → the tests threw: " + e.message); console.log("  FAIL  the v186 tests threw — " + (e.stack || e)); }
   try { await blockTests(); }

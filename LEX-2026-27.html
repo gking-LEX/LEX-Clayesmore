@@ -13,7 +13,7 @@
 // banner on every screen. After a reload into a current copy the list is shown, not lost.
 (function(W){
   'use strict';
-  var V=192;                                    // = CURRENT_VERSION without the "v" (lex-tests checks)
+  var V=193;                                    // = CURRENT_VERSION without the "v" (lex-tests checks)
   var JKEY='lex12-blockedwrites',MAXJ=300;
   var AUDIT=/\/rest\/v1\/(lex_log|lex_signins)(\?|$)/;   // the database records the version, never refuses
   var NOISE=/-(presence|appversion|synctest)/;           // lex_data keys that are nobody's edits
@@ -1162,7 +1162,7 @@ function buildExcelFilterPopup(opts){
 //   SYSTEM_YEAR_LABEL = "2026-27"
 //   PLANNING_YEAR_MODE = true  (shows yellow "Planning Year — not yet active" banner)
 //   LS_PREFIX = "lex12-"
-const CURRENT_VERSION = 'v192';
+const CURRENT_VERSION = 'v193';
 const DEBUG=false; // v121: gate verbose logs; console.error/warn stay live
 function dlog(){ if(DEBUG){ try{ console.log.apply(console,arguments); }catch(_){} } }
 // ── Admin allow-list (v109) ───────────────────────────────
@@ -9172,12 +9172,14 @@ function _isOutOfSchool(v){return /^out of school$/i.test(String(v||"").trim());
 // Activities in the same family share a first word: Bake-Off / Bake-Off K / Bake-Off W.
 function _actFamily(n){return String(n||"").toLowerCase().replace(/[^a-z0-9]+/g," ").trim().split(" ")[0]||"";}
 function _relatedAct(a,b){return !!a&&!!b&&(a===b||_actFamily(a)===_actFamily(b));}
+// v193: reads Years through _actYearSet, as the Activities calendar does. It used to handle only
+// "9-13" and "9, 10", so "Y10 Y11", "Y10/Y11", "Y10 Y12 Y13" and "9 10 11 12 13" (all in use)
+// read as closed to Year 10, and the report's "Room now in" left those activities out.
 function _actOpenToYg(a,yg){
   if(!a||!a.yg||!yg)return true;
   const n=parseInt(displayYg(yg),10);if(isNaN(n))return true;
-  const s2=String(a.yg);
-  if(s2.includes("-")){const [f,t]=s2.split("-").map(x=>parseInt(x,10));return n>=f&&n<=t;}
-  return s2.split(",").map(x=>parseInt(x,10)).includes(n);
+  const ys=_actYearSet(a);
+  return !ys.size||ys.has(n);
 }
 // The choices a form row holds for `half` (raw text), in rank order.
 function _choicesFor(fd,half){
