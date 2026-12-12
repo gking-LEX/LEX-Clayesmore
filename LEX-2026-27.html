@@ -13,7 +13,7 @@
 // banner on every screen. After a reload into a current copy the list is shown, not lost.
 (function(W){
   'use strict';
-  var V=193;                                    // = CURRENT_VERSION without the "v" (lex-tests checks)
+  var V=194;                                    // = CURRENT_VERSION without the "v" (lex-tests checks)
   var JKEY='lex12-blockedwrites',MAXJ=300;
   var AUDIT=/\/rest\/v1\/(lex_log|lex_signins)(\?|$)/;   // the database records the version, never refuses
   var NOISE=/-(presence|appversion|synctest)/;           // lex_data keys that are nobody's edits
@@ -1162,7 +1162,7 @@ function buildExcelFilterPopup(opts){
 //   SYSTEM_YEAR_LABEL = "2026-27"
 //   PLANNING_YEAR_MODE = true  (shows yellow "Planning Year — not yet active" banner)
 //   LS_PREFIX = "lex12-"
-const CURRENT_VERSION = 'v193';
+const CURRENT_VERSION = 'v194';
 const DEBUG=false; // v121: gate verbose logs; console.error/warn stay live
 function dlog(){ if(DEBUG){ try{ console.log.apply(console,arguments); }catch(_){} } }
 // ── Admin allow-list (v109) ───────────────────────────────
@@ -9170,7 +9170,11 @@ function _halfCoverValues(email,half){
 }
 function _isOutOfSchool(v){return /^out of school$/i.test(String(v||"").trim());}
 // Activities in the same family share a first word: Bake-Off / Bake-Off K / Bake-Off W.
-function _actFamily(n){return String(n||"").toLowerCase().replace(/[^a-z0-9]+/g," ").trim().split(" ")[0]||"";}
+// v194: for a name starting "The", the family is "the" and the next word. As a first word alone,
+// "The Play" and "The Art of Crochet & Wellbeing Collective" were one family: a pupil who did one
+// counted as repeating the other (the engine's repeat rule), and "Room now in" offered one for the
+// other. Dropping "The" instead would have tied the crochet activity to Art Studio.
+function _actFamily(n){const w=String(n||"").toLowerCase().replace(/[^a-z0-9]+/g," ").trim().split(" ");return (w[0]==="the"&&w.length>1?w[0]+" "+w[1]:w[0])||"";}
 function _relatedAct(a,b){return !!a&&!!b&&(a===b||_actFamily(a)===_actFamily(b));}
 // v193: reads Years through _actYearSet, as the Activities calendar does. It used to handle only
 // "9-13" and "9, 10", so "Y10 Y11", "Y10/Y11", "Y10 Y12 Y13" and "9 10 11 12 13" (all in use)
