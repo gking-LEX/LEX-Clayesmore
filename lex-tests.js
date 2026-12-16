@@ -4071,6 +4071,73 @@ function v195Tests() {
   t("…and Cancel removes nobody", D.R.W.staff.length === 4 && D.R.env.saved === 0);
 }
 
+function v196Tests() {
+  S("v196 — lists keep their place, pupils edit in place, activity search, names wrap");
+  // List memory, run on fake scroll boxes.
+  const VM = () => {
+    const env = { y: 0, raf: [] };
+    const box = (top) => ({ scrollTop: top || 0, scrollLeft: 0 });
+    let boxes = [box(), box()];
+    const main = { childNodes: [1], querySelectorAll: () => boxes };
+    const document = { querySelector: s => s === ".main" ? main : null };
+    const window = { get scrollY() { return env.y; }, scrollTo(x, y) { env.y = y; } };
+    const f = new Function("document", "window", "requestAnimationFrame", "env", `
+      let currentTab="admin",adminSub="staff",actSub="activities";
+      ${grab('const _SCROLLERS=".scroll-table,.table-wrap,.keep-scroll";', "\r\n", "_SCROLLERS")}
+      ${grab("function _scrollState(root){", "\r\n}", "_scrollState")}
+      ${grab("function _applyScrollNow(root,s){", "\r\n}", "_applyScrollNow")}
+      ${grab("const _viewScroll={};let _viewShown=null;", "\r\n", "_viewScroll")}
+      ${grab("function _viewKey(){", "\r\n}", "_viewKey")}
+      ${grab("function _leaveView(){", "\r\n}", "_leaveView")}
+      ${grab("function _enterView(){", "\r\n}", "_enterView")}
+      return {_leaveView,_enterView,_viewKey,go(t,sub){currentTab=t;if(sub!==undefined){if(t==="admin")adminSub=sub;if(t==="act")actSub=sub;}}};`);
+    const api = f(document, window, fn => fn(), env);
+    return { api, env, boxes: () => boxes, redraw: () => { boxes = [box(), box()]; } };
+  };
+  const M = VM();
+  M.api._enterView();                                  // Settings → Staff
+  M.boxes()[0].scrollTop = 1200; M.env.y = 40;
+  M.api._leaveView(); M.api.go("admin", "dates"); M.redraw(); M.api._enterView();
+  t("a screen not visited before opens as it always has", M.boxes()[0].scrollTop === 0);
+  M.api._leaveView(); M.api.go("admin", "staff"); M.redraw(); M.api._enterView();
+  t("THE REPORT: back on Settings → Staff, the list is where you left it", M.boxes()[0].scrollTop === 1200 && M.env.y === 40);
+  M.boxes()[1].scrollTop = 333;
+  M.api._leaveView(); M.api.go("overview"); M.redraw(); M.api._enterView();
+  M.api._leaveView(); M.api.go("admin", "staff"); M.redraw(); M.api._enterView();
+  t("…after visiting another main tab too, and every list on the screen is kept", M.boxes()[0].scrollTop === 1200 && M.boxes()[1].scrollTop === 333);
+  t("each screen is kept separately (Settings sub-tabs, Allocate and Activities sub-tabs)", M.api._viewKey() === "admin:staff" && (M.api.go("act", "capacity"), M.api._viewKey() === "act:capacity"));
+  const rend = grab("function render(){", "\r\n}", "render");
+  t("render remembers the screen it leaves before clearing it, and returns you to your place last", /^function render\(\)\{\r\n  _leaveView\(\);/.test(rend) && /_enterView\(\);[^\n]*\r\n\}$/.test(rend));
+  t("switching Settings sub-tab does the same", has("  function rebuildAdmin(){\r\n    _leaveView();") && has("    _renderAdminSubTo(content);\r\n    _enterView();"));
+  t("an edit's redraw keeps every list's place, the pupil list included", has("const _ss=_scrollState(adminEl);") && has("_applyScrollNow(adminEl,_ss);") && has('className:"keep-scroll",style:{maxHeight:"60vh",overflow:"auto"}'));
+
+  // Pupils.
+  t("status, medical and dietary are click-to-edit", has('editCell("status","130px"') && has('editCell("med","160px")') && has('editCell("diet","160px")'));
+  t("…status suggests the statuses already in use", has('h("datalist",{id:"pupil-status-list"})') && has('"pupil-status-list")),'));
+  t("…the email is not, and says why", !has('editCell("email"') && has("The email links this pupil to their allocations"));
+
+  // Search box.
+  const SB = () => { const timers = []; let applied = [];
+    const h = (tag, attrs) => ({ tag, attrs: attrs || {}, children: [], appendChild(c) { this.children.push(c); } });
+    const f = new Function("h", "setTimeout", "clearTimeout", grab("function _actSearchBox(cur,onApply){", "\r\n}", "_actSearchBox") + "\nreturn _actSearchBox;");
+    const box = f(h, (fn) => { timers.push(fn); return timers.length; }, (id) => { if (id) timers[id - 1] = null; })("", v => applied.push(v));
+    return { inp: box.children[0], timers, applied: () => applied };
+  };
+  const B = SB();
+  B.inp.attrs.onInput({ target: { value: "t" } }); B.inp.attrs.onInput({ target: { value: "th" } }); B.inp.attrs.onInput({ target: { value: "think" } });
+  B.timers.forEach(fn => fn && fn());
+  t("search applies once, after typing stops, with the whole word", JSON.stringify(B.applied()) === '["think"]');
+  const tgt = { value: "think" }; B.inp.attrs.onKeyDown({ key: "Escape", target: tgt });
+  t("…Escape clears it", tgt.value === "" && B.applied()[1] === "");
+  t("the Activities calendar filters by the search", has("filter(a=>!_acQ||String(a.n||\"\").toLowerCase().includes(_acQ))") && has("_refocusActSearch(m)"));
+  t("Settings → Activities filters by it and says how many are shown", has("[...acts].filter(a=>!_asQ||String(a.n||\"\").toLowerCase().includes(_asQ))") && has('" of "+acts.length+" shown"'));
+
+  // Names wrap.
+  t("Settings → Activities names are a box that wraps and grows", has('h("textarea",{className:"act-name-box",rows:1') && has(".act-name-box{width:100%;resize:none;overflow:hidden;") && has("_fitNameBox(e.target)"));
+  t("…Enter finishes the edit rather than putting a line break in the name", has('onKeyDown:e=>{if(e.key==="Enter"){e.preventDefault();e.target.blur();}}') && has('a.n=e.target.value.replace(/[\\r\\n]+/g," ")'));
+  t("the Activities calendar's name column wraps", has('padding:"3px 6px",whiteSpace:"normal",minWidth:"130px",maxWidth:"180px",overflowWrap:"anywhere"'));
+}
+
 // ── summary ──────────────────────────────────────────────────────────────────
 (async () => {
   try { await p0Tests(); }
@@ -4113,6 +4180,8 @@ function v195Tests() {
   catch (e) { fail++; failures.push("v194 → the tests threw: " + e.message); console.log("  FAIL  the v194 tests threw — " + (e.stack || e)); }
   try { v195Tests(); }
   catch (e) { fail++; failures.push("v195 → the tests threw: " + e.message); console.log("  FAIL  the v195 tests threw — " + (e.stack || e)); }
+  try { v196Tests(); }
+  catch (e) { fail++; failures.push("v196 → the tests threw: " + e.message); console.log("  FAIL  the v196 tests threw — " + (e.stack || e)); }
   try { await v186Tests(); }
   catch (e) { fail++; failures.push("v186 → the tests threw: " + e.message); console.log("  FAIL  the v186 tests threw — " + (e.stack || e)); }
   try { await blockTests(); }
