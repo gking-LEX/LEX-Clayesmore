@@ -13,7 +13,7 @@
 // banner on every screen. After a reload into a current copy the list is shown, not lost.
 (function(W){
   'use strict';
-  var V=194;                                    // = CURRENT_VERSION without the "v" (lex-tests checks)
+  var V=195;                                    // = CURRENT_VERSION without the "v" (lex-tests checks)
   var JKEY='lex12-blockedwrites',MAXJ=300;
   var AUDIT=/\/rest\/v1\/(lex_log|lex_signins)(\?|$)/;   // the database records the version, never refuses
   var NOISE=/-(presence|appversion|synctest)/;           // lex_data keys that are nobody's edits
@@ -1162,7 +1162,7 @@ function buildExcelFilterPopup(opts){
 //   SYSTEM_YEAR_LABEL = "2026-27"
 //   PLANNING_YEAR_MODE = true  (shows yellow "Planning Year — not yet active" banner)
 //   LS_PREFIX = "lex12-"
-const CURRENT_VERSION = 'v194';
+const CURRENT_VERSION = 'v195';
 const DEBUG=false; // v121: gate verbose logs; console.error/warn stay live
 function dlog(){ if(DEBUG){ try{ console.log.apply(console,arguments); }catch(_){} } }
 // ── Admin allow-list (v109) ───────────────────────────────
@@ -1986,9 +1986,12 @@ function confirmStaffRemoval(s){
   box.appendChild(h("div",{style:{fontWeight:700,fontSize:"14px",marginBottom:"8px"}},"Remove "+s.n+" ("+s.c+")?"));
   if(links){
     box.appendChild(h("div",{style:{fontSize:"12px",marginBottom:"10px",lineHeight:1.5}},"They are still down for these. Left in place, they show under Allocation Report → Before each Saturday as a code not on the roster."));
-    box.appendChild(list("Lead",plan.leads.map(l=>l.act.n+(l.field==="lead"?"":" ("+l.label+")"))));
-    box.appendChild(list("Additional staff on",plan.tags.map(t=>t.act.n)));
-    box.appendChild(list("Staff calendar, dates to come",plan.future.slice().sort((x,y)=>parseInt(x,10)-parseInt(y,10)).map(k=>dl(parseInt(k,10))+(k.split("|")[2]?" "+(k.split("|")[2]==="A"?"P1":"P4"):"")+": "+(saGet(k)||"—"))));
+    // v195: list() is null for an empty section, and appendChild(null) throws, so the dialog
+    // never opened for anyone linked by only some of these: lead but no calendar entries, say.
+    // Clicking ✕ then did nothing ("delete staff seems not to work", Dec 2026).
+    [list("Lead",plan.leads.map(l=>l.act.n+(l.field==="lead"?"":" ("+l.label+")"))),
+    list("Additional staff on",plan.tags.map(t=>t.act.n)),
+    list("Staff calendar, dates to come",plan.future.slice().sort((x,y)=>parseInt(x,10)-parseInt(y,10)).map(k=>dl(parseInt(k,10))+(k.split("|")[2]?" "+(k.split("|")[2]==="A"?"P1":"P4"):"")+": "+(saGet(k)||"—")))].forEach(x=>{if(x)box.appendChild(x);});
   } else box.appendChild(h("div",{style:{fontSize:"12px",marginBottom:"10px"}},"They aren't a lead or additional staff on any activity, and have nothing on the staff calendar for dates to come."));
   box.appendChild(h("div",{style:{fontSize:"11px",color:"var(--text3)",marginBottom:"12px"}},plan.past.length?plan.past.length+" staff-calendar entr"+(plan.past.length===1?"y":"ies")+" from past dates (and today) will be kept as the record.":"No past staff-calendar entries."));
   const row=h("div",{style:{display:"flex",gap:"8px",flexWrap:"wrap"}});

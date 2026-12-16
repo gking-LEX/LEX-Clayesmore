@@ -4019,6 +4019,58 @@ function v194Tests() {
     && (row(out, "first.pupil@example.org").whyNot || []).some(w => w.act === "The Musical Crew" && /^repeat/.test(w.reason)));
 }
 
+function v195Tests() {
+  S("v195 — removing staff: the confirmation opens whatever they are linked to");
+  // The real dialog over a fake page whose appendChild refuses anything that is not an element,
+  // as a browser does. Invented staff codes and activities only.
+  const RM = (w) => {
+    const env = { body: [], toasts: [], logs: [], saved: 0, rebuilt: 0 };
+    const node = (tag, attrs) => { const n = { tag, attrs: attrs || {}, children: [], isNode: true,
+      appendChild(c) { if (!c || !c.isNode) throw new TypeError("Failed to execute 'appendChild' on 'Node': parameter 1 is not of type 'Node'."); this.children.push(c); return c; },
+      remove() { env.body = env.body.filter(x => x !== this); }, addEventListener() {} }; return n; };
+    const h = (tag, attrs, ...ch) => { const n = node(tag, attrs); ch.flat(Infinity).forEach(c => { if (c == null || c === false) return; n.appendChild(typeof c === "string" || typeof c === "number" ? Object.assign(node("#text"), { text: String(c) }) : c); }); return n; };
+    const document = { querySelectorAll: () => [], addEventListener() {}, removeEventListener() {}, body: { appendChild(n) { env.body.push(n); } } };
+    const f = new Function("W", "h", "document", "env", `
+      let staff=W.staff,acts=W.acts,sa=W.sa;const dates=W.dates;
+      function saCode(k){return k.split("|")[1];} function saGet(k){const v=sa[k];return v&&typeof v==="object"?v.act:v;}
+      function _todayYmd(){return 20261216;}
+      function logAction(a,d){env.logs.push(a+" "+d);} function saveAll(){env.saved++;} function toast(m){env.toasts.push(m);} function rebuildAdminPreserveScroll(){env.rebuilt++;}
+      ${grab("function parseDateDmy(", "\r\n}", "parseDateDmy")}
+      ${grab("function staffRemovalPlan(", "\r\n}", "staffRemovalPlan")}
+      ${grab("function applyStaffRemoval(plan,clearLinks){", "\r\n}", "applyStaffRemoval")}
+      ${grab("function confirmStaffRemoval(s){", "\r\n}\r\n", "confirmStaffRemoval")}
+      return {confirmStaffRemoval,get staff(){return staff;},get acts(){return acts;},get sa(){return sa;}};`);
+    return { W: f(w, h, document, env), env };
+  };
+  const world = () => ({
+    staff: [{ c: "LDO", n: "Lead Only" }, { c: "FUT", n: "Future Only" }, { c: "TAG", n: "Tag Only" }, { c: "NON", n: "No Links" }],
+    acts: [{ n: "Alpha", lead: "LDO", staff: ["TAG"], di: [0, 1] }, { n: "Bravo", lead: "", staff: [], di: [1] }],
+    dates: [{ full: "05/12/2026" }, { full: "09/01/2027" }],
+    sa: { "1|FUT": { act: "Bravo" }, "0|FUT": { act: "Bravo" } } });
+  const texts = n => (n.text ? [n.text] : []).concat(...(n.children || []).map(texts));
+  const buttons = n => n.tag === "button" ? [n] : [].concat(...(n.children || []).map(buttons));
+  const open = (code) => { const R = RM(world()); let err = null;
+    try { R.W.confirmStaffRemoval(R.W.staff.find(s => s.c === code)); } catch (e) { err = e.message; }
+    const ov = R.env.body[0]; return { R, err, ov, words: ov ? texts(ov).join(" ") : "", btn: label => ov && buttons(ov).find(b => texts(b).join("") === label) }; };
+  let D = open("LDO");
+  t("THE REPORT: a lead with no other links: the dialog opens (it threw before v195)", !D.err && !!D.ov, D.err);
+  t("…and lists only what applies", /Lead \(1\)/.test(D.words) && /Alpha/.test(D.words) && !/Additional staff on/.test(D.words) && !/dates to come/.test(D.words));
+  D.btn("Remove and clear these").attrs.onClick();
+  t("…Remove and clear these takes them off the roster and clears the lead", !D.R.W.staff.some(s => s.c === "LDO") && D.R.W.acts[0].lead === "" && D.R.env.saved === 1 && D.R.env.rebuilt === 1);
+  D = open("FUT");
+  t("someone only on the staff calendar for dates to come: the dialog opens", !D.err && !!D.ov && /dates to come \(1\)/.test(D.words), D.err);
+  D.btn("Remove and clear these").attrs.onClick();
+  t("…their upcoming entry goes, the past one stays", !D.R.W.staff.some(s => s.c === "FUT") && !("1|FUT" in D.R.W.sa) && ("0|FUT" in D.R.W.sa));
+  D = open("TAG");
+  t("someone only tagged as additional staff: the dialog opens", !D.err && !!D.ov && /Additional staff on \(1\)/.test(D.words), D.err);
+  D.btn("Remove, leave these").attrs.onClick();
+  t("…Remove, leave these keeps the tag", !D.R.W.staff.some(s => s.c === "TAG") && D.R.W.acts[0].staff.includes("TAG"));
+  D = open("NON");
+  t("someone with no links: the dialog opens with a single Remove", !D.err && !!D.btn("Remove") && !D.btn("Remove and clear these"));
+  D.btn("Cancel").attrs.onClick();
+  t("…and Cancel removes nobody", D.R.W.staff.length === 4 && D.R.env.saved === 0);
+}
+
 // ── summary ──────────────────────────────────────────────────────────────────
 (async () => {
   try { await p0Tests(); }
@@ -4059,6 +4111,8 @@ function v194Tests() {
   catch (e) { fail++; failures.push("v193 → the tests threw: " + e.message); console.log("  FAIL  the v193 tests threw — " + (e.stack || e)); }
   try { v194Tests(); }
   catch (e) { fail++; failures.push("v194 → the tests threw: " + e.message); console.log("  FAIL  the v194 tests threw — " + (e.stack || e)); }
+  try { v195Tests(); }
+  catch (e) { fail++; failures.push("v195 → the tests threw: " + e.message); console.log("  FAIL  the v195 tests threw — " + (e.stack || e)); }
   try { await v186Tests(); }
   catch (e) { fail++; failures.push("v186 → the tests threw: " + e.message); console.log("  FAIL  the v186 tests threw — " + (e.stack || e)); }
   try { await blockTests(); }
