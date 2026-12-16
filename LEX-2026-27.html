@@ -13,7 +13,7 @@
 // banner on every screen. After a reload into a current copy the list is shown, not lost.
 (function(W){
   'use strict';
-  var V=194;                                    // = CURRENT_VERSION without the "v" (lex-tests checks)
+  var V=196;                                    // = CURRENT_VERSION without the "v" (lex-tests checks)
   var JKEY='lex12-blockedwrites',MAXJ=300;
   var AUDIT=/\/rest\/v1\/(lex_log|lex_signins)(\?|$)/;   // the database records the version, never refuses
   var NOISE=/-(presence|appversion|synctest)/;           // lex_data keys that are nobody's edits
@@ -558,6 +558,8 @@ tr:hover td{background:var(--surface2);}
 .actcal-sess{display:flex;flex-wrap:wrap;gap:2px 3px;align-items:baseline;margin-top:2px;}
 .actcal-sess+.actcal-sess{border-top:1px dashed var(--border2);padding-top:2px;}
 .actcal-sess-lbl{font-weight:700;white-space:nowrap;margin-right:1px;}
+/* v196: Settings → Activities name box, wraps and grows to fit */
+.act-name-box{width:100%;resize:none;overflow:hidden;font-size:11px;line-height:1.35;padding:2px 5px;min-height:24px;white-space:pre-wrap;overflow-wrap:anywhere;font-family:inherit;}
 /* v86: calendar scroll containers fit the viewport so the horizontal scrollbar is reachable on open */
 /* v192: reaching the end of the table no longer scrolls the page on, which slid the table
    (and its date row) up under the top bar */
@@ -1162,7 +1164,7 @@ function buildExcelFilterPopup(opts){
 //   SYSTEM_YEAR_LABEL = "2026-27"
 //   PLANNING_YEAR_MODE = true  (shows yellow "Planning Year — not yet active" banner)
 //   LS_PREFIX = "lex12-"
-const CURRENT_VERSION = 'v194';
+const CURRENT_VERSION = 'v196';
 const DEBUG=false; // v121: gate verbose logs; console.error/warn stay live
 function dlog(){ if(DEBUG){ try{ console.log.apply(console,arguments); }catch(_){} } }
 // ── Admin allow-list (v109) ───────────────────────────────
@@ -1986,9 +1988,12 @@ function confirmStaffRemoval(s){
   box.appendChild(h("div",{style:{fontWeight:700,fontSize:"14px",marginBottom:"8px"}},"Remove "+s.n+" ("+s.c+")?"));
   if(links){
     box.appendChild(h("div",{style:{fontSize:"12px",marginBottom:"10px",lineHeight:1.5}},"They are still down for these. Left in place, they show under Allocation Report → Before each Saturday as a code not on the roster."));
-    box.appendChild(list("Lead",plan.leads.map(l=>l.act.n+(l.field==="lead"?"":" ("+l.label+")"))));
-    box.appendChild(list("Additional staff on",plan.tags.map(t=>t.act.n)));
-    box.appendChild(list("Staff calendar, dates to come",plan.future.slice().sort((x,y)=>parseInt(x,10)-parseInt(y,10)).map(k=>dl(parseInt(k,10))+(k.split("|")[2]?" "+(k.split("|")[2]==="A"?"P1":"P4"):"")+": "+(saGet(k)||"—"))));
+    // v195: list() is null for an empty section, and appendChild(null) throws, so the dialog
+    // never opened for anyone linked by only some of these: lead but no calendar entries, say.
+    // Clicking ✕ then did nothing ("delete staff seems not to work", Dec 2026).
+    [list("Lead",plan.leads.map(l=>l.act.n+(l.field==="lead"?"":" ("+l.label+")"))),
+    list("Additional staff on",plan.tags.map(t=>t.act.n)),
+    list("Staff calendar, dates to come",plan.future.slice().sort((x,y)=>parseInt(x,10)-parseInt(y,10)).map(k=>dl(parseInt(k,10))+(k.split("|")[2]?" "+(k.split("|")[2]==="A"?"P1":"P4"):"")+": "+(saGet(k)||"—")))].forEach(x=>{if(x)box.appendChild(x);});
   } else box.appendChild(h("div",{style:{fontSize:"12px",marginBottom:"10px"}},"They aren't a lead or additional staff on any activity, and have nothing on the staff calendar for dates to come."));
   box.appendChild(h("div",{style:{fontSize:"11px",color:"var(--text3)",marginBottom:"12px"}},plan.past.length?plan.past.length+" staff-calendar entr"+(plan.past.length===1?"y":"ies")+" from past dates (and today) will be kept as the record.":"No past staff-calendar entries."));
   const row=h("div",{style:{display:"flex",gap:"8px",flexWrap:"wrap"}});
@@ -5788,13 +5793,40 @@ function _renderAdminSubTo(container){
   else if(adminSub==="blocks")renderAdminBlocks(container); // v171
 }
 
+// v196: where each screen's lists were scrolled to. A list is any .scroll-table, .table-wrap
+// or .keep-scroll box, matched by order on the screen. Settings → Staff or → Activities used
+// to open at the top every time you came back to it from another tab, and the pupil list (in
+// a box of its own with none of these classes) went back to the top after every edit.
+const _SCROLLERS=".scroll-table,.table-wrap,.keep-scroll";
+function _scrollState(root){
+  return {y:window.scrollY,inner:root?[...root.querySelectorAll(_SCROLLERS)].map(e=>[e.scrollTop,e.scrollLeft]):[]};
+}
+function _applyScrollNow(root,s){
+  if(!s)return;
+  window.scrollTo(0,s.y);
+  if(root)[...root.querySelectorAll(_SCROLLERS)].forEach((e,i)=>{const p=s.inner[i];if(p){e.scrollTop=p[0];e.scrollLeft=p[1];}});
+}
+// Per screen: main tab, plus the Settings, Allocate or Activities sub-tab.
+const _viewScroll={};let _viewShown=null;
+function _viewKey(){
+  return currentTab+(currentTab==="admin"?":"+adminSub:currentTab==="alloc"?":"+(window._allocSub||""):currentTab==="act"?":"+actSub:"");
+}
+function _leaveView(){
+  if(!_viewShown)return;
+  const m=document.querySelector(".main");
+  if(m&&m.childNodes.length)_viewScroll[_viewShown]=_scrollState(m);
+}
+function _enterView(){
+  _viewShown=_viewKey();
+  const s=_viewScroll[_viewShown];
+  if(s)requestAnimationFrame(()=>_applyScrollNow(document.querySelector(".main"),s));
+}
 function rebuildAdminPreserveScroll(){
   const adminEl=document.getElementById("admin-content");
   if(adminEl){
-    const sy=window.scrollY;
     // v86: also preserve the inner scroll-table position + focused edit control (no jump-to-top)
-    const sc=adminEl.querySelector(".scroll-table,.table-wrap");
-    const scT=sc?sc.scrollTop:0,scL=sc?sc.scrollLeft:0;
+    // v196: every list on the screen, not just the first (the pupil list was missed).
+    const _ss=_scrollState(adminEl);
     let fk=null,selS=null,selE=null;
     const ae=document.activeElement;
     if(ae&&ae.getAttribute&&adminEl.contains(ae)){
@@ -5811,9 +5843,7 @@ function rebuildAdminPreserveScroll(){
       b.className="btn btn-sm "+(adminSub===id?"btn-primary":"btn-ghost");
     });
     requestAnimationFrame(()=>{
-      window.scrollTo(0,sy);
-      const sc2=adminEl.querySelector(".scroll-table,.table-wrap");
-      if(sc2){sc2.scrollTop=scT;sc2.scrollLeft=scL;}
+      _applyScrollNow(adminEl,_ss);
       if(fk){try{
         const node=adminEl.querySelector('[data-fkey="'+CSS.escape(fk)+'"]');
         if(node){node.focus({preventScroll:true});
@@ -5846,6 +5876,23 @@ function _actCalFilter(list,dis,year,pdCount){
     return false;
   });
 }
+// v196: a search box for activity lists. Applies 300 ms after typing stops (each redraw of a
+// long list is too slow per keystroke); Escape clears it.
+function _actSearchBox(cur,onApply){
+  const row=h("div",{className:"flex mb-8",style:{gap:"6px",alignItems:"center"}});
+  let t=null;
+  const inp=h("input",{type:"search",className:"act-search",value:cur||"",placeholder:"Search activities…","data-fkey":"__actsearch",
+    style:{width:"260px",fontSize:"12px"},
+    onInput:e=>{clearTimeout(t);const v=e.target.value;t=setTimeout(()=>onApply(v),300);},
+    onKeyDown:e=>{if(e.key==="Escape"&&e.target.value){clearTimeout(t);e.target.value="";onApply("");}}});
+  row.appendChild(inp);
+  return row;
+}
+function _refocusActSearch(root){
+  const i=root&&root.querySelector("input.act-search");
+  if(i){i.focus({preventScroll:true});try{const n=i.value.length;i.setSelectionRange(n,n);}catch(_){}}
+}
+function _fitNameBox(ta){if(!ta)return;ta.style.height="auto";ta.style.height=ta.scrollHeight+"px";}
 function _actCalPref(k,v){
   const key="lex12-actcal-"+k;
   try{if(v===undefined)return localStorage.getItem(key)||"";localStorage.setItem(key,v);}catch(_){}
@@ -5887,6 +5934,7 @@ function _fitCalScroll(elm){
 }
 
 function render(){
+  _leaveView();   // v196
   const app=document.getElementById("app");
   app.innerHTML="";
   // v64: Planning Year banner — visible only in the 2026-27 clone, never in active system
@@ -5912,6 +5960,7 @@ function render(){
   else if(currentTab==="checks")renderChecks(main);
   else if(currentTab==="admin")renderAdmin(main);
   app.appendChild(main);
+  _enterView();   // v196: back where you were on this screen
 }
 
 function renderTopbar(){
@@ -6804,7 +6853,8 @@ function renderActCal(el){
   let _acYear=_actCalPref("yg")||"__ALL__";if(_acYear!=="__ALL__"&&!_years.includes(+_acYear))_acYear="__ALL__";
   const _sortedDIs=_visibleDateIndices(_acTerm);
   const _shownDis=new Set(_sortedDIs);
-  const _shownActs=_actCalFilter(acts,_acTerm==="__ALL__"?null:_shownDis,_acYear==="__ALL__"?null:+_acYear,_pdCount);
+  const _acQ=String(window._actCalSearch||"").trim().toLowerCase();   // v196
+  const _shownActs=_actCalFilter(acts,_acTerm==="__ALL__"?null:_shownDis,_acYear==="__ALL__"?null:+_acYear,_pdCount).filter(a=>!_acQ||String(a.n||"").toLowerCase().includes(_acQ));
   if(_years.length>1){
     const yb=h("div",{className:"flex mb-8",style:{gap:"4px",flexWrap:"wrap",alignItems:"center"}});
     yb.appendChild(h("span",{style:{fontSize:"10px",color:"var(--text3)",marginRight:"2px"}},"Year:"));
@@ -6814,9 +6864,11 @@ function renderActCal(el){
     _years.forEach(n=>yb.appendChild(mk(n,"Y"+n)));
     yb.appendChild(mk("__ALL__","All"));
     yb.appendChild(h("span",{style:{fontSize:"10px",color:"var(--text3)",marginLeft:"4px"}},
-      _shownActs.length+" of "+acts.length+" activities"+(_acYear!=="__ALL__"?" open to Y"+_acYear:"")+(_acTerm!=="__ALL__"?" running in "+_acTerm:"")));
+      _shownActs.length+" of "+acts.length+" activities"+(_acYear!=="__ALL__"?" open to Y"+_acYear:"")+(_acTerm!=="__ALL__"?" running in "+_acTerm:"")+(_acQ?" matching “"+_acQ+"”":"")));
     el.appendChild(yb);
   }
+  el.appendChild(_actSearchBox(window._actCalSearch,v=>{window._actCalSearch=v;
+    const m=document.querySelector(".main");if(m){m.innerHTML="";renderActCal(m);_refocusActSearch(m);}}));
 
   // Group sorted date indices by half-term for column group headers
   const _htGroups=[];
@@ -6883,7 +6935,7 @@ function renderActCal(el){
     const col=gc(a.n);const tr=h("tr",null);
 
     // Activity name — sticky, badge moved to Type column
-    const nameTd=h("td",{className:"sticky-l",style:{fontWeight:600,verticalAlign:"top",padding:"3px 6px"}});
+    const nameTd=h("td",{className:"sticky-l",style:{fontWeight:600,verticalAlign:"top",padding:"3px 6px",whiteSpace:"normal",minWidth:"130px",maxWidth:"180px",overflowWrap:"anywhere"}});   // v196: long names wrap
     nameTd.appendChild(h("span",{style:{color:col,fontSize:"11px"}},a.n));
     nameTd.appendChild(h("div",{style:{fontSize:"9px",color:"var(--text3)",fontWeight:400,marginTop:"1px"}},a.yg));
     tr.appendChild(nameTd);
@@ -11854,7 +11906,7 @@ function _rerenderPupilsView(){
     rebuildAdminPreserveScroll();
   }else{
     const m=document.querySelector(".main");
-    if(m){const sy=window.scrollY;m.innerHTML="";renderPupils(m);requestAnimationFrame(()=>window.scrollTo(0,sy));}
+    if(m){const _ss=_scrollState(m);m.innerHTML="";renderPupils(m);requestAnimationFrame(()=>_applyScrollNow(m,_ss));}   // v196
   }
 }
 function renderPupils(el){
@@ -12318,8 +12370,12 @@ function renderPupils(el){
       navigator.clipboard.writeText(rows.map(r=>r.join("\t")).join("\n")).then(()=>toast("Pupils copied to clipboard"));
     }},"📋 Copy"));
     tableCard.appendChild(tHdr);
-    const tw=h("div",{style:{maxHeight:"60vh",overflow:"auto"}});
+    const tw=h("div",{className:"keep-scroll",style:{maxHeight:"60vh",overflow:"auto"}});   // v196: keeps its place after an edit
     const tbl=h("table",null);
+    // v196: statuses already in use, offered as you type
+    const _statusList=h("datalist",{id:"pupil-status-list"});
+    [...new Set(pupils.map(p=>p.status).filter(Boolean))].sort().forEach(v=>_statusList.appendChild(h("option",{value:v})));
+    tableCard.appendChild(_statusList);
     function pSortTh(col,label){
       const isSorted=psCol===col;
       return h("th",{style:{cursor:"pointer",userSelect:"none",whiteSpace:"nowrap"},onClick:()=>{
@@ -12337,12 +12393,12 @@ function renderPupils(el){
     const tb=h("tbody",null);
     filtered.forEach(p=>{
       const pidx=pupils.indexOf(p);
-      function editCell(field,width,normaliser,displayFn){
+      function editCell(field,width,normaliser,displayFn,list){
         const displayVal=displayFn?displayFn(p[field]):p[field];
         const span=h("span",{style:{cursor:"pointer",borderBottom:"1px dashed var(--border2)",padding:"0 2px"},
           title:"Click to edit",
           onClick:()=>{
-            const inp=h("input",{value:p[field]||"",style:{width:width||"80px",fontSize:"11px",padding:"2px 4px"},
+            const inp=h("input",{value:p[field]||"",style:{width:width||"80px",fontSize:"11px",padding:"2px 4px"},...(list?{list}:{}),
               onBlur:()=>{const nv=normaliser?normaliser(inp.value.trim()):inp.value.trim();p[field]=nv;saveAll();
                 _rerenderPupilsView();},
               onKeyDown:e2=>{if(e2.key==="Enter")inp.blur();if(e2.key==="Escape"){inp.replaceWith(span);}}
@@ -12359,10 +12415,13 @@ function renderPupils(el){
         h("td",null,editCell("surname","100px")),
         h("td",null,editCell("yg","70px",normaliseYg,displayYg)),
         h("td",null,editCell("house","50px",normaliseHouse,houseFullName)),
-        h("td",null,p.status?h("span",{className:"badge "+(p.status.toLowerCase().includes("board")?"badge-blue":"badge-green")},p.status):"—"),
-        h("td",{style:{fontFamily:"var(--mono)",fontSize:"10px"}},p.email||"—"),
-        h("td",{style:{fontSize:"10px",color:p.med?"var(--red)":"var(--text3)",maxWidth:"120px",whiteSpace:"normal"}},p.med||"—"),
-        h("td",{style:{fontSize:"10px",color:p.diet?"var(--amber)":"var(--text3)",maxWidth:"120px",whiteSpace:"normal"}},p.diet||"—"),
+        // v196: status, medical and dietary are click-to-edit like the rest. The email is not:
+        // it is what ties a pupil to their allocations, attendance, overrides and form
+        // responses, so changing it here would cut them off from all of those.
+        h("td",null,editCell("status","130px",null,v=>v?h("span",{className:"badge "+(v.toLowerCase().includes("board")?"badge-blue":"badge-green")},v):"","pupil-status-list")),
+        h("td",{style:{fontFamily:"var(--mono)",fontSize:"10px"},title:"The email links this pupil to their allocations, attendance and form responses, so it is not edited here. Change it with a pupil import (iSAMS)."},p.email||"—"),
+        h("td",{style:{fontSize:"10px",color:p.med?"var(--red)":"var(--text3)",maxWidth:"120px",whiteSpace:"normal"}},editCell("med","160px")),
+        h("td",{style:{fontSize:"10px",color:p.diet?"var(--amber)":"var(--text3)",maxWidth:"120px",whiteSpace:"normal"}},editCell("diet","160px")),
         h("td",null,h("button",{className:"btn btn-danger btn-xs",style:{fontSize:"9px",padding:"1px 5px"},onClick:()=>{
           if(!confirm("Remove "+((p.pref||p.forename||"")+" "+(p.surname||"")).trim()+"?"))return;
           pupils.splice(pidx,1);saveAll();
@@ -14557,6 +14616,7 @@ function renderAdmin(el){
 
   const content=h("div",{id:"admin-content"});el.appendChild(content);
   function rebuildAdmin(){
+    _leaveView();   // v196: switching Settings sub-tab
     content.innerHTML="";
     // v168: only the tab buttons — this used to restyle the group separators as empty buttons too.
     Array.from(subTabs.querySelectorAll("button[data-sub]")).forEach(b=>{
@@ -14564,6 +14624,7 @@ function renderAdmin(el){
       b.className="btn btn-sm "+(adminSub===id?"btn-primary":"btn-ghost");
     });
     _renderAdminSubTo(content);
+    _enterView();
   }
   rebuildAdmin();
 }
@@ -14665,13 +14726,19 @@ function renderAdminActs(el){
   ));
   el.appendChild(formWrap);
 
+  // v196: search by name
+  const _asQ=String(window._adminActSearch||"").trim().toLowerCase();
+  const _asRow=_actSearchBox(window._adminActSearch,v=>{window._adminActSearch=v;rebuildAdminPreserveScroll();});
+  if(_asQ)_asRow.appendChild(h("span",{style:{fontSize:"11px",color:"var(--text3)"}},acts.filter(a=>String(a.n||"").toLowerCase().includes(_asQ)).length+" of "+acts.length+" shown"));
+  el.appendChild(_asRow);
   // Acts table — sorted alphabetically
   const aw=h("div",{className:"table-wrap scroll-table cal-scroll",style:{maxHeight:"65vh"}});_fitCalScroll(aw);
   const at=h("table",{className:"acts-compact"});
   at.appendChild(h("thead",null,h("tr",null,...["Activity","Type","Yr","Cap","Staff needed","Lead & Staff","Venue","Notes","Cost","Billing","Mode","Sess","🚌","Offsite","Consent","RA","Prov RA",...(adminMode?["Lead Wt","Staff Wt"]:[])]
     .concat(["Dates",""]).map((x,i)=>h("th",i===0?{className:"sticky-lt",style:{minWidth:"240px"}}:null,x)))));
   const ab=h("tbody",null);
-  const sortedActsForTable=[...acts].sort((a,b)=>a.n.localeCompare(b.n));
+  requestAnimationFrame(()=>at.querySelectorAll("textarea.act-name-box").forEach(_fitNameBox));   // v196
+  const sortedActsForTable=[...acts].filter(a=>!_asQ||String(a.n||"").toLowerCase().includes(_asQ)).sort((a,b)=>a.n.localeCompare(b.n));   // v196: search
   sortedActsForTable.forEach((a)=>{
     const idx=acts.indexOf(a);
     const tr=h("tr",null);
@@ -14681,7 +14748,12 @@ function renderAdminActs(el){
     // characters was clipped with no way to read it without clicking into the field —
     // "Y9 Self Defence then Tour Guide" and the other split names were unreadable. The
     // column now sizes to its content, and the full name is on hover as well.
-    const nameInp=mk("n","100%");
+    // v196: a one-line input clipped names past about 33 characters (the longest is now 41:
+    // "The Art of Crochet & Wellbeing Collective"). It is now a box that wraps and grows to fit;
+    // Enter still finishes the edit rather than adding a line break to the name.
+    const nameInp=h("textarea",{className:"act-name-box",rows:1,value:String(a.n||""),"data-fkey":a.id+"|n",
+      onInput:e=>{a.n=e.target.value.replace(/[\r\n]+/g," ");saveAll();_fitNameBox(e.target);},
+      onKeyDown:e=>{if(e.key==="Enter"){e.preventDefault();e.target.blur();}}});
     nameInp.style.minWidth="230px";  // fits every current activity name (longest is 33 chars)
     nameInp.title=a.n||"";
     nameInp.addEventListener("input",e=>{nameInp.title=e.target.value;});

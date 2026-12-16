@@ -4019,6 +4019,125 @@ function v194Tests() {
     && (row(out, "first.pupil@example.org").whyNot || []).some(w => w.act === "The Musical Crew" && /^repeat/.test(w.reason)));
 }
 
+function v195Tests() {
+  S("v195 — removing staff: the confirmation opens whatever they are linked to");
+  // The real dialog over a fake page whose appendChild refuses anything that is not an element,
+  // as a browser does. Invented staff codes and activities only.
+  const RM = (w) => {
+    const env = { body: [], toasts: [], logs: [], saved: 0, rebuilt: 0 };
+    const node = (tag, attrs) => { const n = { tag, attrs: attrs || {}, children: [], isNode: true,
+      appendChild(c) { if (!c || !c.isNode) throw new TypeError("Failed to execute 'appendChild' on 'Node': parameter 1 is not of type 'Node'."); this.children.push(c); return c; },
+      remove() { env.body = env.body.filter(x => x !== this); }, addEventListener() {} }; return n; };
+    const h = (tag, attrs, ...ch) => { const n = node(tag, attrs); ch.flat(Infinity).forEach(c => { if (c == null || c === false) return; n.appendChild(typeof c === "string" || typeof c === "number" ? Object.assign(node("#text"), { text: String(c) }) : c); }); return n; };
+    const document = { querySelectorAll: () => [], addEventListener() {}, removeEventListener() {}, body: { appendChild(n) { env.body.push(n); } } };
+    const f = new Function("W", "h", "document", "env", `
+      let staff=W.staff,acts=W.acts,sa=W.sa;const dates=W.dates;
+      function saCode(k){return k.split("|")[1];} function saGet(k){const v=sa[k];return v&&typeof v==="object"?v.act:v;}
+      function _todayYmd(){return 20261216;}
+      function logAction(a,d){env.logs.push(a+" "+d);} function saveAll(){env.saved++;} function toast(m){env.toasts.push(m);} function rebuildAdminPreserveScroll(){env.rebuilt++;}
+      ${grab("function parseDateDmy(", "\r\n}", "parseDateDmy")}
+      ${grab("function staffRemovalPlan(", "\r\n}", "staffRemovalPlan")}
+      ${grab("function applyStaffRemoval(plan,clearLinks){", "\r\n}", "applyStaffRemoval")}
+      ${grab("function confirmStaffRemoval(s){", "\r\n}\r\n", "confirmStaffRemoval")}
+      return {confirmStaffRemoval,get staff(){return staff;},get acts(){return acts;},get sa(){return sa;}};`);
+    return { W: f(w, h, document, env), env };
+  };
+  const world = () => ({
+    staff: [{ c: "LDO", n: "Lead Only" }, { c: "FUT", n: "Future Only" }, { c: "TAG", n: "Tag Only" }, { c: "NON", n: "No Links" }],
+    acts: [{ n: "Alpha", lead: "LDO", staff: ["TAG"], di: [0, 1] }, { n: "Bravo", lead: "", staff: [], di: [1] }],
+    dates: [{ full: "05/12/2026" }, { full: "09/01/2027" }],
+    sa: { "1|FUT": { act: "Bravo" }, "0|FUT": { act: "Bravo" } } });
+  const texts = n => (n.text ? [n.text] : []).concat(...(n.children || []).map(texts));
+  const buttons = n => n.tag === "button" ? [n] : [].concat(...(n.children || []).map(buttons));
+  const open = (code) => { const R = RM(world()); let err = null;
+    try { R.W.confirmStaffRemoval(R.W.staff.find(s => s.c === code)); } catch (e) { err = e.message; }
+    const ov = R.env.body[0]; return { R, err, ov, words: ov ? texts(ov).join(" ") : "", btn: label => ov && buttons(ov).find(b => texts(b).join("") === label) }; };
+  let D = open("LDO");
+  t("THE REPORT: a lead with no other links: the dialog opens (it threw before v195)", !D.err && !!D.ov, D.err);
+  t("…and lists only what applies", /Lead \(1\)/.test(D.words) && /Alpha/.test(D.words) && !/Additional staff on/.test(D.words) && !/dates to come/.test(D.words));
+  D.btn("Remove and clear these").attrs.onClick();
+  t("…Remove and clear these takes them off the roster and clears the lead", !D.R.W.staff.some(s => s.c === "LDO") && D.R.W.acts[0].lead === "" && D.R.env.saved === 1 && D.R.env.rebuilt === 1);
+  D = open("FUT");
+  t("someone only on the staff calendar for dates to come: the dialog opens", !D.err && !!D.ov && /dates to come \(1\)/.test(D.words), D.err);
+  D.btn("Remove and clear these").attrs.onClick();
+  t("…their upcoming entry goes, the past one stays", !D.R.W.staff.some(s => s.c === "FUT") && !("1|FUT" in D.R.W.sa) && ("0|FUT" in D.R.W.sa));
+  D = open("TAG");
+  t("someone only tagged as additional staff: the dialog opens", !D.err && !!D.ov && /Additional staff on \(1\)/.test(D.words), D.err);
+  D.btn("Remove, leave these").attrs.onClick();
+  t("…Remove, leave these keeps the tag", !D.R.W.staff.some(s => s.c === "TAG") && D.R.W.acts[0].staff.includes("TAG"));
+  D = open("NON");
+  t("someone with no links: the dialog opens with a single Remove", !D.err && !!D.btn("Remove") && !D.btn("Remove and clear these"));
+  D.btn("Cancel").attrs.onClick();
+  t("…and Cancel removes nobody", D.R.W.staff.length === 4 && D.R.env.saved === 0);
+}
+
+function v196Tests() {
+  S("v196 — lists keep their place, pupils edit in place, activity search, names wrap");
+  // List memory, run on fake scroll boxes.
+  const VM = () => {
+    const env = { y: 0, raf: [] };
+    const box = (top) => ({ scrollTop: top || 0, scrollLeft: 0 });
+    let boxes = [box(), box()];
+    const main = { childNodes: [1], querySelectorAll: () => boxes };
+    const document = { querySelector: s => s === ".main" ? main : null };
+    const window = { get scrollY() { return env.y; }, scrollTo(x, y) { env.y = y; } };
+    const f = new Function("document", "window", "requestAnimationFrame", "env", `
+      let currentTab="admin",adminSub="staff",actSub="activities";
+      ${grab('const _SCROLLERS=".scroll-table,.table-wrap,.keep-scroll";', "\r\n", "_SCROLLERS")}
+      ${grab("function _scrollState(root){", "\r\n}", "_scrollState")}
+      ${grab("function _applyScrollNow(root,s){", "\r\n}", "_applyScrollNow")}
+      ${grab("const _viewScroll={};let _viewShown=null;", "\r\n", "_viewScroll")}
+      ${grab("function _viewKey(){", "\r\n}", "_viewKey")}
+      ${grab("function _leaveView(){", "\r\n}", "_leaveView")}
+      ${grab("function _enterView(){", "\r\n}", "_enterView")}
+      return {_leaveView,_enterView,_viewKey,go(t,sub){currentTab=t;if(sub!==undefined){if(t==="admin")adminSub=sub;if(t==="act")actSub=sub;}}};`);
+    const api = f(document, window, fn => fn(), env);
+    return { api, env, boxes: () => boxes, redraw: () => { boxes = [box(), box()]; } };
+  };
+  const M = VM();
+  M.api._enterView();                                  // Settings → Staff
+  M.boxes()[0].scrollTop = 1200; M.env.y = 40;
+  M.api._leaveView(); M.api.go("admin", "dates"); M.redraw(); M.api._enterView();
+  t("a screen not visited before opens as it always has", M.boxes()[0].scrollTop === 0);
+  M.api._leaveView(); M.api.go("admin", "staff"); M.redraw(); M.api._enterView();
+  t("THE REPORT: back on Settings → Staff, the list is where you left it", M.boxes()[0].scrollTop === 1200 && M.env.y === 40);
+  M.boxes()[1].scrollTop = 333;
+  M.api._leaveView(); M.api.go("overview"); M.redraw(); M.api._enterView();
+  M.api._leaveView(); M.api.go("admin", "staff"); M.redraw(); M.api._enterView();
+  t("…after visiting another main tab too, and every list on the screen is kept", M.boxes()[0].scrollTop === 1200 && M.boxes()[1].scrollTop === 333);
+  t("each screen is kept separately (Settings sub-tabs, Allocate and Activities sub-tabs)", M.api._viewKey() === "admin:staff" && (M.api.go("act", "capacity"), M.api._viewKey() === "act:capacity"));
+  const rend = grab("function render(){", "\r\n}", "render");
+  t("render remembers the screen it leaves before clearing it, and returns you to your place last", /^function render\(\)\{\r\n  _leaveView\(\);/.test(rend) && /_enterView\(\);[^\n]*\r\n\}$/.test(rend));
+  t("switching Settings sub-tab does the same", has("  function rebuildAdmin(){\r\n    _leaveView();") && has("    _renderAdminSubTo(content);\r\n    _enterView();"));
+  t("an edit's redraw keeps every list's place, the pupil list included", has("const _ss=_scrollState(adminEl);") && has("_applyScrollNow(adminEl,_ss);") && has('className:"keep-scroll",style:{maxHeight:"60vh",overflow:"auto"}'));
+
+  // Pupils.
+  t("status, medical and dietary are click-to-edit", has('editCell("status","130px"') && has('editCell("med","160px")') && has('editCell("diet","160px")'));
+  t("…status suggests the statuses already in use", has('h("datalist",{id:"pupil-status-list"})') && has('"pupil-status-list")),'));
+  t("…the email is not, and says why", !has('editCell("email"') && has("The email links this pupil to their allocations"));
+
+  // Search box.
+  const SB = () => { const timers = []; let applied = [];
+    const h = (tag, attrs) => ({ tag, attrs: attrs || {}, children: [], appendChild(c) { this.children.push(c); } });
+    const f = new Function("h", "setTimeout", "clearTimeout", grab("function _actSearchBox(cur,onApply){", "\r\n}", "_actSearchBox") + "\nreturn _actSearchBox;");
+    const box = f(h, (fn) => { timers.push(fn); return timers.length; }, (id) => { if (id) timers[id - 1] = null; })("", v => applied.push(v));
+    return { inp: box.children[0], timers, applied: () => applied };
+  };
+  const B = SB();
+  B.inp.attrs.onInput({ target: { value: "t" } }); B.inp.attrs.onInput({ target: { value: "th" } }); B.inp.attrs.onInput({ target: { value: "think" } });
+  B.timers.forEach(fn => fn && fn());
+  t("search applies once, after typing stops, with the whole word", JSON.stringify(B.applied()) === '["think"]');
+  const tgt = { value: "think" }; B.inp.attrs.onKeyDown({ key: "Escape", target: tgt });
+  t("…Escape clears it", tgt.value === "" && B.applied()[1] === "");
+  t("the Activities calendar filters by the search", has("filter(a=>!_acQ||String(a.n||\"\").toLowerCase().includes(_acQ))") && has("_refocusActSearch(m)"));
+  t("Settings → Activities filters by it and says how many are shown", has("[...acts].filter(a=>!_asQ||String(a.n||\"\").toLowerCase().includes(_asQ))") && has('" of "+acts.length+" shown"'));
+
+  // Names wrap.
+  t("Settings → Activities names are a box that wraps and grows", has('h("textarea",{className:"act-name-box",rows:1') && has(".act-name-box{width:100%;resize:none;overflow:hidden;") && has("_fitNameBox(e.target)"));
+  t("…Enter finishes the edit rather than putting a line break in the name", has('onKeyDown:e=>{if(e.key==="Enter"){e.preventDefault();e.target.blur();}}') && has('a.n=e.target.value.replace(/[\\r\\n]+/g," ")'));
+  t("the Activities calendar's name column wraps", has('padding:"3px 6px",whiteSpace:"normal",minWidth:"130px",maxWidth:"180px",overflowWrap:"anywhere"'));
+}
+
 // ── summary ──────────────────────────────────────────────────────────────────
 (async () => {
   try { await p0Tests(); }
@@ -4059,6 +4178,10 @@ function v194Tests() {
   catch (e) { fail++; failures.push("v193 → the tests threw: " + e.message); console.log("  FAIL  the v193 tests threw — " + (e.stack || e)); }
   try { v194Tests(); }
   catch (e) { fail++; failures.push("v194 → the tests threw: " + e.message); console.log("  FAIL  the v194 tests threw — " + (e.stack || e)); }
+  try { v195Tests(); }
+  catch (e) { fail++; failures.push("v195 → the tests threw: " + e.message); console.log("  FAIL  the v195 tests threw — " + (e.stack || e)); }
+  try { v196Tests(); }
+  catch (e) { fail++; failures.push("v196 → the tests threw: " + e.message); console.log("  FAIL  the v196 tests threw — " + (e.stack || e)); }
   try { await v186Tests(); }
   catch (e) { fail++; failures.push("v186 → the tests threw: " + e.message); console.log("  FAIL  the v186 tests threw — " + (e.stack || e)); }
   try { await blockTests(); }
