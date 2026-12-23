@@ -13,7 +13,7 @@
 // banner on every screen. After a reload into a current copy the list is shown, not lost.
 (function(W){
   'use strict';
-  var V=209;                                    // = CURRENT_VERSION without the "v" (lex-tests checks)
+  var V=210;                                    // = CURRENT_VERSION without the "v" (lex-tests checks)
   var JKEY='lex12-blockedwrites',MAXJ=300;
   var AUDIT=/\/rest\/v1\/(lex_log|lex_signins)(\?|$)/;   // the database records the version, never refuses
   var NOISE=/-(presence|appversion|synctest)/;           // lex_data keys that are nobody's edits
@@ -1260,7 +1260,7 @@ function buildExcelFilterPopup(opts){
 //   SYSTEM_YEAR_LABEL = "2026-27"
 //   PLANNING_YEAR_MODE = true  (shows yellow "Planning Year — not yet active" banner)
 //   LS_PREFIX = "lex12-"
-const CURRENT_VERSION = 'v209';
+const CURRENT_VERSION = 'v210';
 const DEBUG=false; // v121: gate verbose logs; console.error/warn stay live
 function dlog(){ if(DEBUG){ try{ console.log.apply(console,arguments); }catch(_){} } }
 // ── Admin allow-list (v109) ───────────────────────────────
@@ -5189,7 +5189,8 @@ function buildAllocCache(emails,diList){
 // v64: Removes a pupil's allocation traces from allocRes, half-overrides, per-date overrides, AND form data.
 // v64: also removes formData (was missing — caused orphans to reappear after engine re-run)
 //      and syncs date-override deletions to the per-row Supabase table so deletions don't return on refresh.
-// Used by single-pupil delete, bulk delete, orphan cleanup, and unmatched-form cleanup.
+// v210: this is EVERYTHING, past Saturdays included. Only the health check's "Remove every trace"
+// uses it now; removing a pupil and clearing up after leavers use clearFutureEntries.
 function cleanupPupilAllocations(ne){
   if(!ne)return;
   if(allocRes)allocRes=allocRes.filter(r=>normEmail(r.email)!==ne);
@@ -5209,6 +5210,49 @@ function cleanupPupilAllocations(ne){
   // refresh mid-failure can no longer resurrect the orphan from the cloud.
   removedDateKeys.forEach(k=>{_queueOvrDelete(k);_confirmedOvrDelete(k);});
   if(formData)formData=formData.filter(f=>normEmail(f.email)!==ne);
+}
+
+// ── v210: pupils who have left ──────────────────────────────────────────────
+// Sixteen one-term boarders came off the roster in December and stayed on January registers.
+// Removing a pupil cleared nothing, and the clean-up button cleared the whole autumn as well.
+// A Saturday is kept if it has gone by, or if a register has already been marked for them on it.
+function _leaverKeeps(ne,di){return _diHasHappened(di)||!!allocRegisterSaysOnDate(ne,di);}
+// Addresses that belong to nobody on the roster but still have a place on a Saturday to come.
+function leaversWithEntries(){
+  const known=new Set();
+  pupils.forEach(p=>[p.email].concat(p.altEmails||[]).forEach(e=>{const x=normEmail(e);if(x)known.add(x);}));
+  const eng=buildEngMap(),forms=new Set((formData||[]).map(f=>normEmail(f.email)));
+  return [...getAllAllocEmails()].filter(ne=>ne&&!known.has(ne)).map(ne=>({ne,forms:forms.has(ne),
+    on:dates.map((_,di)=>({di,act:_leaverKeeps(ne,di)?"":getEffectiveAllocOnDate(ne,di,eng)})).filter(x=>x.act)})).filter(x=>x.on.length);
+}
+// Clear everything still to come for pupils who have left. The caller saves. Returns how many
+// Saturday places went. Anyone still on the roster is skipped, so deleting one of two records
+// with the same email does not clear the pupil who stays.
+function clearFutureEntries(emails){
+  invalidateCaches();
+  const known=new Set();
+  pupils.forEach(p=>[p.email].concat(p.altEmails||[]).forEach(e=>{const x=normEmail(e);if(x)known.add(x);}));
+  const gone=new Set((emails||[]).map(normEmail).filter(e=>e&&!known.has(e)));
+  if(!gone.size)return 0;
+  const halfOf=di=>(dates[di]&&dates[di].half)||"S1",all=dates.map((_,i)=>i),form=_formHalves();
+  // Half-terms that are over and not part of a run are left exactly as they are. In the others the
+  // half-term place has to go, so the Saturdays already gone are written down first. (A run drops
+  // the half-term places of anyone not on the roster.)
+  const halves=[...new Set(all.map(halfOf))].filter(hv=>form.includes(hv)||all.some(di=>halfOf(di)===hv&&!_diHasHappened(di)));
+  const eng=buildEngMap(),keep={};let n=0;
+  gone.forEach(ne=>all.forEach(di=>{const v=getEffectiveAllocOnDate(ne,di,eng);
+    if(!_leaverKeeps(ne,di)){if(v)n++;return;}
+    if(halves.includes(halfOf(di))&&!allocDateOverrides[di+"|"+ne])keep[di+"|"+ne]=v||"";}));
+  if(allocRes)allocRes=allocRes.filter(r=>!r||!gone.has(normEmail(r.email))||!halves.includes(r.half));
+  halves.forEach(hv=>gone.forEach(ne=>{setAllocOverrideReason(hv,ne,"");
+    const k=_halfOverrideKey(hv,ne);if(k!=null)delete allocOverrides[hv.toLowerCase()][k];}));
+  if(formData)formData=formData.filter(f=>!gone.has(normEmail(f.email)));   // or the next run places them again
+  Object.keys(waitingList||{}).forEach(a=>{waitingList[a]=(waitingList[a]||[]).filter(w=>!gone.has(normEmail(w&&w.email)));});
+  _keepPast(keep);
+  gone.forEach(ne=>{const want={};all.forEach(di=>{if(!_leaverKeeps(ne,di)&&allocDateOverrides[di+"|"+ne]!==undefined)want[di]="";});_saveDateEntries(ne,want);});
+  logAction("LEAVERS_CLEARED",gone.size+" pupil(s), "+n+" place(s) on Saturdays to come. Past Saturdays kept. "+[...gone].join(", "));
+  invalidateCaches();
+  return n;
 }
 
 function buildEngMap(){
@@ -12556,9 +12600,7 @@ function renderPupils(el){
   //   2. Incomplete — pupils with missing surname OR year group
   //   3. Bad email — anything that doesn't look like an email or is just "*"
   (()=>{
-    const allocEmails=getAllAllocEmails();
-    const pupilEmails=new Set(pupils.map(p=>normEmail(p.email)).filter(Boolean));
-    const orphanEmails=[...allocEmails].filter(e=>e&&!pupilEmails.has(e));
+    const leavers=leaversWithEntries();   // v210: only those with a Saturday to come
     const incompletePupils=pupils.filter(p=>{
       const noName=!p.surname||p.surname.trim()==="";
       const noYg=!p.yg||p.yg.trim()==="";
@@ -12569,7 +12611,7 @@ function renderPupils(el){
       const noHouse=!p.house||p.house.trim()==="";
       return noName||noYg||badEmail||noEmail||noHouse;
     });
-    if(orphanEmails.length===0&&incompletePupils.length===0)return;
+    if(leavers.length===0&&incompletePupils.length===0)return;
 
     const card=h("div",{className:"card card-pad mb-16",style:{borderLeft:"4px solid var(--amber)",background:"var(--amber-soft)"}});
     card.appendChild(h("div",{style:{fontWeight:700,fontSize:"13px",marginBottom:"6px",color:"var(--amber)"}},"⚠ Data quality issues"));
@@ -12610,11 +12652,7 @@ function renderPupils(el){
           if(!confirm("Delete this incomplete pupil record?\n\n"+desc))return;
           const idx=pupils.indexOf(p);
           if(idx>=0)pupils.splice(idx,1);
-          // Also remove any allocation references for their email
-          const ne=normEmail(p.email||"");
-          if(ne){
-            cleanupPupilAllocations(ne);
-          }
+          clearFutureEntries([p.email]);   // v210
           saveAll();toast("Removed incomplete record");
           _rerenderPupilsView();
         }},"🗑 Delete"));
@@ -12622,45 +12660,41 @@ function renderPupils(el){
       });
       card.appendChild(list);
       card.appendChild(h("button",{className:"btn btn-warn btn-sm",style:{marginRight:"6px"},onClick:()=>{
-        if(!confirm("Delete ALL "+incompletePupils.length+" incomplete pupil record"+(incompletePupils.length!==1?"s":"")+"?\n\nThis also removes their allocation entries and overrides. Cannot be undone."))return;
+        if(!confirm("Delete ALL "+incompletePupils.length+" incomplete pupil record"+(incompletePupils.length!==1?"s":"")+"?\n\nThis also clears their Saturdays to come. Past Saturdays are kept. Cannot be undone."))return;
         incompletePupils.forEach(p=>{
           const idx=pupils.indexOf(p);if(idx>=0)pupils.splice(idx,1);
-          const ne=normEmail(p.email||"");
-          if(ne){
-            cleanupPupilAllocations(ne);
-          }
         });
+        clearFutureEntries(incompletePupils.map(p=>p.email));   // v210
         saveAll();toast("Removed "+incompletePupils.length+" records");
         _rerenderPupilsView();
       }},"🗑 Delete all incomplete records"));
     }
 
-    if(orphanEmails.length>0){
+    if(leavers.length>0){
+      const places=leavers.reduce((n,l)=>n+l.on.length,0);
+      const clear=async list=>{
+        const n=list.reduce((t,l)=>t+l.on.length,0),fm=list.filter(l=>l.forms).length;
+        if(!confirm("Clear "+n+" place"+(n===1?"":"s")+" on Saturdays to come for "+(list.length===1?list[0].ne:list.length+" pupils who are not on the roster")+"?\n\nPast Saturdays and registers are kept."+
+          (fm?"\n\n"+(list.length===1?"They have":fm+" of them have")+" form choices, which go too. If that is a pupil's response under the wrong address, cancel and correct it on Paste Responses first.":"")))return;
+        if(!(await snapshotBeforeAction("clearing entries for pupils who have left")))return;
+        const done=clearFutureEntries(list.map(l=>l.ne));
+        saveAll();toast(done+" place"+(done===1?"":"s")+" cleared. Past Saturdays kept.");
+        _rerenderPupilsView();
+      };
       card.appendChild(h("div",{style:{fontSize:"12px",marginBottom:"8px",marginTop:"12px"}},
-        h("strong",null,orphanEmails.length+" orphan allocation"+(orphanEmails.length!==1?"s":"")+":"),
-        " emails appearing in allocation data with no pupil record."
+        h("strong",null,leavers.length+(leavers.length===1?" pupil":" pupils")+" not on the roster"),
+        " still "+(leavers.length===1?"has":"have")+" "+places+" place"+(places===1?"":"s")+" on Saturdays to come. They have probably left. If one should still be here, add them again with the same email instead."
       ));
       const list2=h("div",{style:{maxHeight:"160px",overflow:"auto",fontSize:"11px",fontFamily:"var(--mono)",background:"var(--surface)",padding:"6px 8px",borderRadius:"4px",marginBottom:"8px"}});
-      orphanEmails.forEach(ne=>{
+      leavers.forEach(l=>{
         const row=h("div",{style:{display:"flex",alignItems:"center",gap:"8px",padding:"3px 0",borderBottom:"1px dotted var(--border)"}});
-        row.appendChild(h("div",{style:{flex:1,fontSize:"10px",color:"var(--text2)",wordBreak:"break-all"}},ne));
-        row.appendChild(h("button",{className:"btn btn-ghost btn-xs",style:{fontSize:"10px"},onClick:()=>{
-          if(!confirm("Remove all allocation references for "+ne+"?"))return;
-          cleanupPupilAllocations(ne);
-          saveAll();toast("Removed orphan "+ne);
-          _rerenderPupilsView();
-        }},"🗑 Remove"));
+        row.appendChild(h("div",{style:{flex:1,fontSize:"10px",color:"var(--text2)",overflowWrap:"anywhere"}},h("b",null,l.ne)," · "+l.on.map(x=>(dates[x.di].label||dates[x.di].full)+": "+x.act).join(", ")));
+        row.appendChild(h("button",{className:"btn btn-ghost btn-xs",style:{fontSize:"10px"},"aria-label":"Clear future Saturdays for "+l.ne,onClick:()=>clear([l])},"Clear"));
         list2.appendChild(row);
       });
       card.appendChild(list2);
-      card.appendChild(h("button",{className:"btn btn-warn btn-sm",onClick:()=>{
-        if(!confirm("Remove ALL "+orphanEmails.length+" orphan allocation reference"+(orphanEmails.length!==1?"s":"")+"?\n\nThis clears them from allocRes, allocOverrides, and per-date overrides. Cannot be undone."))return;
-        orphanEmails.forEach(ne=>{
-          cleanupPupilAllocations(ne);
-        });
-        saveAll();toast("Removed "+orphanEmails.length+" orphan references");
-        _rerenderPupilsView();
-      }},"🗑 Remove all orphan references"));
+      card.appendChild(h("button",{className:"btn btn-warn btn-sm",onClick:()=>clear(leavers)},"Clear their future Saturdays"));
+      card.appendChild(h("div",{style:{fontSize:"11px",color:"var(--text2)",marginTop:"6px"}},"Past Saturdays and registers are kept."));
     }
 
     // v130: responses submitted under a parent's email. If a formData row's email is not a
@@ -12866,14 +12900,22 @@ function renderPupils(el){
     // In sync mode only: remove pupils whose email is not in the new list.
     // v126: emailless pupils are still never auto-removed (unchanged) — they are now
     // matched by identity above, so they no longer accumulate on re-import.
-    let removed=0;
+    let removed=0;const leftNow=[];   // v210
     if(mode==="sync"&&importEmails.size>0){
       for(const [k,p] of existingPupilMap){
         const ne=normEmail(p.email);
-        if(ne&&!importEmails.has(ne)){existingPupilMap.delete(k);removed++;}
+        if(ne&&!importEmails.has(ne)){existingPupilMap.delete(k);removed++;leftNow.push(p);}
       }
     }
-    pupils=[...existingPupilMap.values()];saveAll();
+    pupils=[...existingPupilMap.values()];invalidateCaches();
+    // v210: the new list says who has left; it never cleared what they were down for.
+    const leftOn=leaversWithEntries().filter(l=>leftNow.some(p=>normEmail(p.email)===l.ne));
+    if(leftOn.length){
+      const nm=l=>{const p=leftNow.find(q=>normEmail(q.email)===l.ne);return ((p.pref||p.forename||"")+" "+(p.surname||"")).trim();};
+      if(confirm(leftOn.length+" of the pupils just removed still "+(leftOn.length===1?"has":"have")+" places on Saturdays to come:\n\n"+leftOn.slice(0,12).map(nm).join(", ")+(leftOn.length>12?" and "+(leftOn.length-12)+" more":"")+
+        "\n\nOK: clear those places. Past Saturdays are kept.\nCancel: leave them. You can clear them later from this page."))clearFutureEntries(leftOn.map(l=>l.ne));
+    }
+    saveAll();
     toast(added+" added, "+updated+" updated"+(upgraded>0?", "+upgraded+" gained email":"")+(removed>0?", "+removed+" removed":"")+" ("+pupils.length+" total)");
     render();
   }
@@ -13049,8 +13091,8 @@ function renderPupils(el){
         h("td",{style:{fontSize:"10px",color:p.med?"var(--red)":"var(--text3)",maxWidth:"120px",whiteSpace:"normal"}},editCell("med","160px")),
         h("td",{style:{fontSize:"10px",color:p.diet?"var(--amber)":"var(--text3)",maxWidth:"120px",whiteSpace:"normal"}},editCell("diet","160px")),
         h("td",null,h("button",{className:"btn btn-danger btn-xs",style:{fontSize:"9px",padding:"1px 5px"},onClick:()=>{
-          if(!confirm("Remove "+((p.pref||p.forename||"")+" "+(p.surname||"")).trim()+"?"))return;
-          pupils.splice(pidx,1);saveAll();
+          if(!confirm("Remove "+((p.pref||p.forename||"")+" "+(p.surname||"")).trim()+"?\n\nTheir form choices and Saturdays to come are cleared. Past Saturdays are kept."))return;
+          pupils.splice(pidx,1);clearFutureEntries([p.email]);saveAll();   // v210: it used to leave them on future registers
           _rerenderPupilsView();
         }},"✕"))
       ));
@@ -13138,12 +13180,13 @@ function renderPupils(el){
           logAction("ORPHAN_CLEANUP",e);
           saveAll();toast("Removed traces of "+e);
           const m=document.querySelector(".main");if(m){m.innerHTML="";renderAdmin(m);}
-        }},"Remove"));
+        }},"Remove every trace"));
         box.appendChild(row);
       });
       box.appendChild(h("div",{style:{color:"var(--text3)",marginTop:"6px",fontStyle:"italic"}},
         "If any of these is a pupil you intend to re-add, do that first using the same email address — "+
-        "their allocations and overrides will reconnect on their own."));
+        "their allocations and overrides will reconnect on their own. Pupils who have left are expected here: their past "+
+        "Saturdays are kept on purpose. To clear only the Saturdays to come, use the box at the top of the Pupils page."));
     }
     hcHost.appendChild(box);
   }},"Run check"));
