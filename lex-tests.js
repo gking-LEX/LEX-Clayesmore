@@ -3178,7 +3178,7 @@ async function v181Tests() {
 
   // The real portal refresh: it runs from a timer and a visibilitychange listener that
   // outlive a switch to Admin, so it must do nothing off the portal.
-  const SR = grab("async function _staffDataRefresh(){", "\r\n}", "_staffDataRefresh");
+  const SR = "const window={scrollY:0,scrollTo(){}};\n" + grab("function _staffRedraw(){", "\r\n", "_staffRedraw") + "\n" + grab("async function _staffDataRefresh(){", "\r\n}", "_staffDataRefresh");   // v198: redraws through _staffRedraw
   const runSR = async (hash) => {
     const log = [];
     const f = new Function("location", "supaConnected", "supaClient", "document", "loadFromSupabase", "setStaffDataState", "isPublicTimetable", "isStaffView",
@@ -3216,7 +3216,7 @@ async function v182Tests() {
   t("the timetable does not send the staff presence heartbeat", !/if\(isPublicTimetable\(\)\)\{[^}]*startStaffPresence/.test(src));
 
   // The real refresh, on the timetable: loads, then redraws keeping the pupil's place.
-  const SR = grab("async function _staffDataRefresh(){", "\r\n}", "_staffDataRefresh");
+  const SR = "const window={scrollY:0,scrollTo(){}};\n" + grab("function _staffRedraw(){", "\r\n", "_staffRedraw") + "\n" + grab("async function _staffDataRefresh(){", "\r\n}", "_staffDataRefresh");   // v198: redraws through _staffRedraw
   {
     const log = [];
     const f = new Function("location", "supaConnected", "supaClient", "document", "loadFromSupabase", "setStaffDataState", "isPublicTimetable", "isStaffView",
@@ -3466,7 +3466,7 @@ async function v186Tests() {
   t("both tabs go through the gate", has('if(_pubDataGate(tabContent,"mine"))return; // v186') && has('if(_pubDataGate(tabContent,"browse"))return; // v186'));
 
   // The portal's state after a load: "fresh" only when the cloud was reached.
-  const SR = grab("async function _staffDataRefresh(){", "\r\n}", "_staffDataRefresh");
+  const SR = "const window={scrollY:0,scrollTo(){}};\n" + grab("function _staffRedraw(){", "\r\n", "_staffRedraw") + "\n" + grab("async function _staffDataRefresh(){", "\r\n}", "_staffDataRefresh");   // v198: redraws through _staffRedraw
   const runSR = async (status) => {
     const log = [];
     await new Function("location", "supaConnected", "supaClient", "document", "loadFromSupabase", "setStaffDataState", "isPublicTimetable", "isStaffView",
@@ -4177,6 +4177,37 @@ function v197Tests() {
   t("…and the table uses that", has("_fitNameBoxes(at.querySelectorAll(\"textarea.act-name-box\"))"));
 }
 
+function v198Tests() {
+  S("v198 — Registers, Notices and My Schedule open on the right Saturday");
+  // Which registers are mine? The real function over invented staff, activities and one block activity.
+  const acts = [{ n: "Alpha", di: [0, 1], sessA: "Alpha", sessB: "Alpha" }, { n: "Bravo then Charlie", di: [1], sessA: "Bravo", sessB: "Charlie" },
+    { n: "Delta then Bravo", di: [1], sessA: "Delta", sessB: "Bravo" }, { n: "Think", di: [1], sessA: "Think", sessB: "Think", blocks: { yg: "13" } }];
+  const RO = sa => new Function("acts", "sa", `const parts=k=>k.split("|");function saGet(k){const v=sa[k];return v?v.act:null;} function saRole(){return "support";}
+    function _blockLive(a){return !!a.blocks;} function _blockSessionsOf(a){return [{sess:"",comp:a.n}];}
+    function blockSessionSets(){return [{block:"A",set_code:"S1",subject:"Maths",venue:"M1",lead:"BLK",support:["HLP"]}];}
+    ${grab("function isSplitAct(a){", "\r\n", "isSplitAct")}
+    ${grab("function _blockSetOption(", "\r\n", "_blockSetOption")}
+    ${grab("function saGetDate(di,code){", "\r\n}", "saGetDate")}
+    ${grab("function staffRegisterOptions(di,code){", "\r\n}", "staffRegisterOptions")}
+    return (di,c)=>staffRegisterOptions(di,c).map(o=>o.v+" = "+o.l);`)(acts, sa);
+  const e = a => ({ act: a });
+  const f = RO({ "1|AAA": e("Alpha"), "1|BBB": e("Bravo then Charlie"), "1|CCC|A": e("Bravo"), "1|DDD|A": e("Delta"), "1|DDD|B": e("Bravo"), "1|EEE": e("PREP"), "0|FFF": e("Bravo then Charlie"), "1|BLK": e("Think"), "1|GGG|B": e("Bravo then Charlie") });
+  t("a whole-morning activity is one register", f(1, "AAA").join() === "Alpha = Alpha");
+  t("on both halves of a split: its P1 and P4 registers", f(1, "BBB").join() === "comp:Bravo:A = P1 Bravo,comp:Charlie:B = P4 Charlie", f(1, "BBB").join());
+  t("on one session: that session's register only", f(1, "CCC").join() === "comp:Bravo:A = P1 Bravo" && f(1, "GGG").join() === "comp:Charlie:B = P4 Charlie");
+  t("different activities at P1 and P4: one each, for the right session", f(1, "DDD").join() === "comp:Delta:A = P1 Delta,comp:Bravo:B = P4 Bravo", f(1, "DDD").join());
+  t("a duty that isn't an activity gives no register, nor does an activity not running that day", f(1, "EEE").length === 0 && f(0, "FFF").length === 0);
+  t("block sets: the lead's and supporters' own sets, not the whole year's register", f(1, "BLK").join() === "set:13|A|S1|AB|Think = Block A · Maths · M1" && /supporting/.test(f(1, "HLP").join()));
+  t("nobody signed in, or not on the calendar: none", f(1, null).length === 0 && f(1, "ZZZ").length === 0);
+  t("the staff register list starts on today's or the next LEX date, or the one My Schedule asked for", has("const _startDi=_tgt?_tgt.di:nextLexDi();\r\n    if(_startDi!=null)dateSel2.value=String(_startDi);\r\n    updateActOptions();"));
+  t("…with your own registers first, and opened if there is only one", has("const mine=staffRegisterOptions(di,_lexUserAcro());") && has("if(mine.length===1)actSel.value=mine[0].v;") && has("if(actSel.value)updateRosterView();   // v198"));
+  t("the Friday notice starts on the next LEX date", has("{const _nd=nextLexDi();if(_nd!=null)noticeDateSel.value=String(_nd);}"));
+  t("both admin register views do too, and the first date can still be chosen", src.split("if(window._regDate==null)window._regDate=nextLexDi()||0;").length - 1 === 2 && !has("if(!window._regDate)"));
+  t("a background refresh keeps the open register, for that day only, and the place on the page", has("window._staffRegOpen={di,v:rawVal,on:_todayYmd()};") && has("(_open&&_open.on===_todayYmd()?_open:null)") &&
+    has("function _staffRedraw(){const y=window.scrollY;renderStaffView();window.scrollTo(0,y);}") && src.split("else _staffRedraw();").length - 1 === 2);
+  t("My Schedule opens as the person signed in", has('if(me)buildSchedule("");') && has("const found=own?staff.filter(s=>s.c===me):staff.filter("));
+}
+
 // ── summary ──────────────────────────────────────────────────────────────────
 (async () => {
   try { await p0Tests(); }
@@ -4223,6 +4254,8 @@ function v197Tests() {
   catch (e) { fail++; failures.push("v196 → the tests threw: " + e.message); console.log("  FAIL  the v196 tests threw — " + (e.stack || e)); }
   try { v197Tests(); }
   catch (e) { fail++; failures.push("v197 → the tests threw: " + e.message); console.log("  FAIL  the v197 tests threw — " + (e.stack || e)); }
+  try { v198Tests(); }
+  catch (e) { fail++; failures.push("v198 → the tests threw: " + e.message); console.log("  FAIL  the v198 tests threw — " + (e.stack || e)); }
   try { await v186Tests(); }
   catch (e) { fail++; failures.push("v186 → the tests threw: " + e.message); console.log("  FAIL  the v186 tests threw — " + (e.stack || e)); }
   try { await blockTests(); }

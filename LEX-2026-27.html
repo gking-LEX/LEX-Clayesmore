@@ -13,7 +13,7 @@
 // banner on every screen. After a reload into a current copy the list is shown, not lost.
 (function(W){
   'use strict';
-  var V=197;                                    // = CURRENT_VERSION without the "v" (lex-tests checks)
+  var V=198;                                    // = CURRENT_VERSION without the "v" (lex-tests checks)
   var JKEY='lex12-blockedwrites',MAXJ=300;
   var AUDIT=/\/rest\/v1\/(lex_log|lex_signins)(\?|$)/;   // the database records the version, never refuses
   var NOISE=/-(presence|appversion|synctest)/;           // lex_data keys that are nobody's edits
@@ -1164,7 +1164,7 @@ function buildExcelFilterPopup(opts){
 //   SYSTEM_YEAR_LABEL = "2026-27"
 //   PLANNING_YEAR_MODE = true  (shows yellow "Planning Year — not yet active" banner)
 //   LS_PREFIX = "lex12-"
-const CURRENT_VERSION = 'v197';
+const CURRENT_VERSION = 'v198';
 const DEBUG=false; // v121: gate verbose logs; console.error/warn stay live
 function dlog(){ if(DEBUG){ try{ console.log.apply(console,arguments); }catch(_){} } }
 // ── Admin allow-list (v109) ───────────────────────────────
@@ -1587,6 +1587,30 @@ function _h2(){return _formHalves()[1]||"S2";}
 // parseDateDmy was the top cost of opening Allocate → Results & Overrides on a school laptop.
 // A copy is returned, so a caller that sorts or reverses it cannot disturb the next one. The
 // remembered order is kept on the function itself, so it stays one self-contained function.
+// v198: the registers a member of staff takes on a date, as options for the Staff Portal's
+// register list: the block sets they lead or support (v173), then whatever the staff calendar
+// has them on. A split activity gives one register per session they are on; a calendar entry
+// that isn't an activity running that day (Prep, SLT duty) gives none.
+function staffRegisterOptions(di,code){
+  if(!code)return [];
+  const out=[],seen=new Set(),add=(v,l)=>{if(!seen.has(v)){seen.add(v);out.push({v,l});}};
+  const on=acts.filter(a=>(a.di||[]).includes(di)),P=S=>S==="A"?"P1 ":"P4 ";
+  on.filter(_blockLive).forEach(a=>_blockSessionsOf(a).forEach(({sess,comp})=>blockSessionSets(a,sess||"A").forEach(st=>{
+    if(st.lead===code||(st.support||[]).includes(code))add(_blockSetOption(a,sess,comp,st.block,st.set_code),
+      (sess?P(sess):"")+"Block "+st.block+" · "+st.subject+(st.venue?" · "+st.venue:"")+(st.lead===code?"":" (supporting)"));})));
+  const sd=saGetDate(di,code);if(!sd)return out;
+  ["A","B"].forEach(S=>{
+    const e=S==="A"?sd.a:sd.b;if(!e||!e.act)return;
+    const whole=on.find(a=>a.n===e.act);
+    if(whole){
+      if(_blockLive(whole))return;
+      if(!isSplitAct(whole)){add(whole.n,whole.n);return;}
+    }
+    const comp=whole?(S==="A"?whole.sessA:whole.sessB):e.act;
+    if(on.some(a=>!_blockLive(a)&&isSplitAct(a)&&(S==="A"?a.sessA:a.sessB)===comp))add("comp:"+comp+":"+S,P(S)+comp);
+  });
+  return out;
+}
 // v197: today's LEX date, or the next one; after the last, the last. null if no date can be read.
 function nextLexDi(todayYmd){
   const today=todayYmd||_todayYmd();let last=null;
@@ -11210,7 +11234,7 @@ function renderRegisters(el){
   }
 
   // Date tabs
-  if(!window._regDate)window._regDate=0;
+  if(window._regDate==null)window._regDate=nextLexDi()||0;   // v198: today's or the next date, not the year's first
   const dateTabBar=h("div",{style:{display:"flex",gap:"4px",flexWrap:"wrap",marginBottom:"16px"}});
   sortedDateIndices().forEach(di=>{ const d=dates[di];
     const isActive=window._regDate===di;
@@ -11530,7 +11554,7 @@ function renderWholeSchoolRegisters(el){
     el.appendChild(h("div",{className:"alert alert-warn"},"Run allocation first."));return;
   }
   // Date picker
-  if(!window._regDate)window._regDate=0;
+  if(window._regDate==null)window._regDate=nextLexDi()||0;   // v198
   const dateTabBar=h("div",{style:{display:"flex",gap:"4px",flexWrap:"wrap",marginBottom:"16px"}});
   sortedDateIndices().forEach(di=>{ const d=dates[di];
     dateTabBar.appendChild(h("button",{
@@ -13247,6 +13271,7 @@ function renderNotices(el){
   noticeCard.appendChild(h("p",{style:{fontSize:"11px",color:"var(--text3)",marginBottom:"12px"}},"Select a date to generate the activity list with venues, lead staff, and notes for the pupil email notice."));
   const noticeDateSel=h("select",{id:"notice-date-sel",style:{width:"220px",marginBottom:"12px"}});
   sortedDateIndices().forEach(i=>{const d=dates[i];noticeDateSel.appendChild(h("option",{value:String(i)},d.label+" — "+(halfLabel(d.half))));});
+  {const _nd=nextLexDi();if(_nd!=null)noticeDateSel.value=String(_nd);}   // v198: opened on the first date of the year
   noticeCard.appendChild(noticeDateSel);
   noticeCard.appendChild(h("button",{className:"btn btn-primary",onClick:()=>{
     const di=Number(document.getElementById("notice-date-sel").value);
@@ -17792,20 +17817,42 @@ function renderStaffView(){
 
   // ── My Schedule tab ──
   function buildScheduleTab(){
+    // v198: opens as the person signed in, on their next LEX date. It used to ask for a staff
+    // code LEX already knew. The box below is now for looking up someone else; clearing it
+    // goes back to your own. Someone not on the staff list still has the box alone.
+    const me=_lexUserAcro();
     const entryCard=h("div",{className:"card card-pad mb-16"});
-    entryCard.appendChild(h("label",{className:"field-label"},"Enter your staff code or surname"));
-    const codeInp=h("input",{type:"text",placeholder:"e.g. GHK or King",style:{width:"100%",marginBottom:"4px"},onInput:e=>{buildSchedule(e.target.value.trim());}});
+    entryCard.appendChild(h("label",{className:"field-label","for":"sched-lookup"},me?"Look up a colleague":"Enter your staff code or surname"));
+    const codeInp=h("input",{id:"sched-lookup",type:"text",placeholder:"e.g. GHK or King",style:{width:"100%",marginBottom:"4px"},onInput:e=>{buildSchedule(e.target.value.trim());}});
     entryCard.appendChild(codeInp);
-    entryCard.appendChild(h("p",{style:{fontSize:"11px",color:"var(--text3)"}},"Your schedule updates as you type."));
-    tabContent.appendChild(entryCard);
+    entryCard.appendChild(h("p",{style:{fontSize:"11px",color:"var(--text3)"}},me?"Clear the box to go back to your own schedule.":"Your schedule updates as you type."));
     const schedDiv=h("div",null);
+    if(!me)tabContent.appendChild(entryCard);
     tabContent.appendChild(schedDiv);
+    if(me){tabContent.appendChild(entryCard);entryCard.style.marginTop="16px";}
 
+    // Your next LEX morning, with a button for each register you take.
+    function nextCard(s,rows,tileFor){
+      const di=nextLexDi();if(di==null)return null;
+      const ymd=_pupilYmd(dates[di].full),today=_todayYmd();if(ymd<today)return null;
+      const c=h("div",{className:"card card-pad mb-16",id:"sched-next"});
+      c.appendChild(h("div",{style:{fontSize:"13px",fontWeight:700,marginBottom:"10px"}},(ymd===today?"Today":"Next LEX")+" · "+dates[di].label));
+      const mine=rows.filter(r=>r.di===di);
+      if(!mine.length)c.appendChild(h("div",{style:{fontSize:"13px",color:"var(--text2)"}},"You have nothing on the staff calendar for this date."));
+      const g=h("div",{style:{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(180px,1fr))",gap:"8px"}});
+      mine.forEach(r=>g.appendChild(tileFor(r)));c.appendChild(g);
+      staffRegisterOptions(di,s.c).forEach(o=>c.appendChild(h("button",{className:"btn btn-primary",style:{display:"block",width:"100%",marginTop:"10px",padding:"12px",fontSize:"14px",whiteSpace:"normal"},
+        onClick:()=>{window._staffRegTarget={di,v:o.v};setStaffTab("roster");window.scrollTo(0,0);}},"Take register: "+o.l)));
+      return c;
+    }
+
+    if(me)buildSchedule("");
     function buildSchedule(query){
       schedDiv.innerHTML="";
-      if(!query||query.length<2)return;
+      const own=!query&&!!me;
+      if(!own&&(!query||query.length<2))return;
       const q=query.toLowerCase();
-      const found=staff.filter(s=>s.c.toLowerCase()===q||s.n.toLowerCase().includes(q)||s.c.toLowerCase().startsWith(q));
+      const found=own?staff.filter(s=>s.c===me):staff.filter(s=>s.c.toLowerCase()===q||s.n.toLowerCase().includes(q)||s.c.toLowerCase().startsWith(q));
       if(!found.length){schedDiv.appendChild(h("div",{className:"alert alert-info"},'No staff found for "'+query+'". Try your initials or surname.'));return;}
       if(found.length>4){schedDiv.appendChild(h("div",{className:"alert alert-info"},"Multiple matches — be more specific."));return;}
       found.forEach(s=>{
@@ -17839,14 +17886,27 @@ function renderStaffView(){
           // Dynamically group by all half-term values present in dates
           const halfOrder=[];const seen=new Set();
           sortedDateIndices().forEach(di=>{const d=dates[di];const hv=d.half||"S1";if(!seen.has(hv)){seen.add(hv);halfOrder.push(hv);}});
-          halfOrder.forEach(half=>{
-            const hr=rows.filter(r=>r.date&&r.date.half===half);if(!hr.length)return;
+          // v198: past dates fold away under "Earlier this year"; they pushed the coming ones off
+          // the screen by the second half of term. A half-term under way appears in both parts.
+          const _today=_todayYmd(),_past=r=>_pupilYmd(r.date&&r.date.full)<_today;
+          const _pastN=rows.filter(_past).length;
+          const _older=_pastN?h("details",{style:{borderTop:"1px solid var(--border)"}},h("summary",{style:{padding:"12px 16px",cursor:"pointer",fontWeight:600,fontSize:"12px",color:"var(--text2)"}},"Earlier this year ("+_pastN+")")):null;
+          if(_pastN===rows.length)card.appendChild(h("div",{style:{padding:"16px",color:"var(--text2)",fontSize:"12px"}},"Nothing more on the staff calendar this year."));
+          [false,true].forEach(_wantPast=>halfOrder.forEach(half=>{
+            const hr=rows.filter(r=>r.date&&r.date.half===half&&_past(r)===_wantPast);if(!hr.length)return;
             const sec=h("div",{style:{padding:"12px 16px",borderBottom:"1px solid var(--border)"}});
             const hLabel=halfLabel(half);
             const hColor=halfColor(half);
             sec.appendChild(h("div",{style:{fontWeight:600,fontSize:"12px",color:hColor,marginBottom:"8px"}},hLabel));
             const grid=h("div",{style:{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(180px,1fr))",gap:"8px"}});
-            hr.forEach(({n,act,date,sess:rowSess,di:rowDi})=>{
+            hr.forEach(r=>grid.appendChild(tileFor(r)));
+            sec.appendChild(grid);(_wantPast?_older:card).appendChild(sec);
+          }));
+          if(_older)card.appendChild(_older);
+        }
+        if(own){const nc=nextCard(s,rows,tileFor);if(nc)schedDiv.appendChild(nc);}
+        schedDiv.appendChild(card);
+        function tileFor({n,act,date,sess:rowSess,di:rowDi}){
               const col=gc(n);
               const tile=h("div",{style:{background:col+"12",border:"1px solid "+col+"30",borderRadius:"8px",padding:"10px 12px",borderLeft:"3px solid "+col}});
               tile.appendChild(h("div",{style:{fontWeight:600,fontSize:"12px",color:col}},n));
@@ -17863,16 +17923,12 @@ function renderStaffView(){
                   tile.appendChild(h("div",{style:{fontSize:"10px",color:"var(--text3)"}},_ts[0].venue));
                 }
                 if(act.sess&&act.sess!=="A+B")tile.appendChild(h("div",{style:{fontSize:"10px",color:"var(--purple)",fontWeight:600}},"Session "+act.sess+" only"));
-                else if(rowSess)tile.appendChild(h("div",{style:{fontSize:"10px",color:rowSess==="A"?"var(--accent)":"var(--purple)",fontWeight:600}},"Your session: "+rowSess));
+                else if(rowSess)tile.appendChild(h("div",{style:{fontSize:"10px",color:rowSess==="A"?"var(--accent)":"var(--purple)",fontWeight:600}},"Your session: "+(rowSess==="A"?"P1":"P4")));
                 if(act.mb)tile.appendChild(h("div",{style:{fontSize:"10px",color:"var(--amber)"}},"🚌 Minibus"));
               }
               if(date.note)tile.appendChild(h("div",{style:{fontSize:"10px",color:"var(--amber)",marginTop:"2px"}},"⚠ "+date.note));
-              grid.appendChild(tile);
-            });
-            sec.appendChild(grid);card.appendChild(sec);
-          });
+              return tile;
         }
-        schedDiv.appendChild(card);
       });
       schedDiv.appendChild(h("button",{className:"btn btn-ghost",style:{marginTop:"8px"},onClick:()=>window.print()},"🖨 Print my schedule"));
     }
@@ -17989,11 +18045,8 @@ const ctrlRow=h("div",{className:"flex mb-12",style:{gap:"8px",flexWrap:"wrap"}}
       // Build component list grouped by session
       const dateActs=acts.filter(a=>a.di.includes(di));
       const compA=new Set();const compB=new Set();const compAB=new Set();
-      // v173: the signed-in member of staff's own set registers (led or supported) come first.
-      const me=_lexUserAcro(),mine=[];
-      dateActs.filter(_blockLive).forEach(a=>_blockSessionsOf(a).forEach(({sess,comp})=>blockSessionSets(a,sess||"A").forEach(st=>{
-        if(me&&(st.lead===me||(st.support||[]).includes(me)))mine.push({v:_blockSetOption(a,sess,comp,st.block,st.set_code),
-          l:(sess?"P"+(sess==="A"?"1":"4")+" ":"")+"Block "+st.block+" · "+st.subject+(st.venue?" · "+st.venue:"")+(st.lead===me?"":" (supporting)")});})));
+      // v173, v198: the signed-in member of staff's own registers come first.
+      const mine=staffRegisterOptions(di,_lexUserAcro());
       if(mine.length){
         actSel.appendChild(h("option",{disabled:true,style:{fontWeight:700}},"── Your registers ──"));
         mine.forEach(m=>actSel.appendChild(h("option",{value:m.v},m.l)));
@@ -18037,18 +18090,31 @@ const ctrlRow=h("div",{className:"flex mb-12",style:{gap:"8px",flexWrap:"wrap"}}
         actSel.appendChild(h("option",{disabled:true,style:{fontWeight:700}},"── Other ──"));
         extra.forEach(n=>actSel.appendChild(h("option",{value:n},n)));
       }
+      if(mine.length===1)actSel.value=mine[0].v;   // v198: one register that morning, so open it
     }
+    // v198: start on today's LEX date or the next one, or on the register My Schedule asked for.
+    // It opened on the first date of the year, so on the day every member of staff had to find
+    // the date (of 22) and then their activity (of about 50) before marking anyone.
+    // The register last open here today comes next: the portal redraws itself every five minutes
+    // (_staffDataRefresh), and that must not close a register or swap it for another.
+    const _open=window._staffRegOpen;
+    const _tgt=window._staffRegTarget||(_open&&_open.on===_todayYmd()?_open:null);window._staffRegTarget=null;
+    const _startDi=_tgt?_tgt.di:nextLexDi();
+    if(_startDi!=null)dateSel2.value=String(_startDi);
     updateActOptions(); // populate for initial date
+    if(_tgt&&_tgt.v)actSel.value=_tgt.v;
 
     ctrlRow.appendChild(dateSel2);ctrlRow.appendChild(actSel);
     tabContent.appendChild(ctrlRow);
     const rosterDiv=h("div",{id:"staff-roster-view"});  // v157: target for the pupil finder
     tabContent.appendChild(rosterDiv);
+    if(actSel.value)updateRosterView();   // v198: a register was chosen for them above
 
     function updateRosterView(){
       rosterDiv.innerHTML="";
       const di=Number(dateSel2.value);
       const rawVal=actSel.value;
+      window._staffRegOpen={di,v:rawVal,on:_todayYmd()};   // v198
       if(!rawVal)return;
       const d=dates[di];if(!d)return;
       const dateHalf=d.half||"S1";
@@ -19895,6 +19961,8 @@ function updateStaffFreshness(){
 // ran, never a data reload — so a pupil who opened LEX in the morning could still be
 // looking at the morning's allocations that afternoon. Reload every five minutes.
 const STAFF_REFRESH_MS=5*60*1000;
+// v198: redraw the portal where the person was; it used to jump to the top part-way down a register.
+function _staffRedraw(){const y=window.scrollY;renderStaffView();window.scrollTo(0,y);}
 async function _staffDataRefresh(){
   // v181: only on a portal. This runs from a timer and a visibilitychange listener that
   // outlive a switch to Admin in the same tab; without this it redrew the Staff Portal over Admin.
@@ -19904,7 +19972,7 @@ async function _staffDataRefresh(){
   try{
     await loadFromSupabase();
     setStaffDataState(syncStatus==="error"?"stale":"fresh"); // v186: unreachable is not "fresh"
-    if(isPublicTimetable())_pubRedraw();else renderStaffView();
+    if(isPublicTimetable())_pubRedraw();else _staffRedraw();
     updateStaffFreshness();
   }catch(e){
     console.error("staff refresh failed",e);
@@ -19982,7 +20050,7 @@ if(isPublicTimetable()||isStaffView()){
         // v186: the state first — the timetable draws from it (_pubDataGate)
         setStaffDataState(syncStatus==="error"?"stale":"fresh");
         if(isPublicTimetable())_pubRedraw(); // v182: keeps a name typed before the cloud landed
-        else renderStaffView();
+        else _staffRedraw();
       }catch(e){console.error("background re-render failed",e);}
     }).catch(e=>{
       console.error("background sync failed",e);
