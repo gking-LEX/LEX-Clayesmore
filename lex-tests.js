@@ -4274,15 +4274,10 @@ function v200Tests() {
 }
 
 function v201Tests() {
-  S("v201 — one-tap register marking, on trial; All Present keeps marks already made");
+  S("v201, v202 — one-tap register marking; All Present keeps marks already made");
   // The real controls over a fake page. Invented names.
   const h = (tag, a, ...ch) => { const n = { tag, attrs: a || {}, className: (a || {}).className || "", children: ch.flat(Infinity).filter(x => x != null && x !== false), value: "", appendChild(c) { this.children.push(c); }, setAttribute(k, v) { this.attrs[k] = v; } }; return n; };
-  const store = {}, LS = { getItem: k => k in store ? store[k] : null, setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
-  const F = ls => new Function("h", "localStorage", grab("const ATT_CODES=[", "\r\n];", "ATT_CODES") + "\n" + grab("function regOneTap(){", "\r\n", "regOneTap") + "\n" + grab("function setRegOneTap(on){", "\r\n", "setRegOneTap") + "\n" +
-    grab("function mkOneTap(who,onMark){", "\r\n}", "mkOneTap") + "\n" + grab("function attLabel(v){", "\r\n", "attLabel") + "\nreturn {mkOneTap,regOneTap,setRegOneTap,ATT_CODES};")(h, ls);
-  const M = F(LS);
-  t("off until a device switches it on, and off again", M.regOneTap() === false && (M.setRegOneTap(true), M.regOneTap()) === true && (M.setRegOneTap(false), M.regOneTap()) === false);
-  t("…and off, not broken, where the browser blocks storage", (() => { const B = F({ getItem() { throw 1; }, setItem() { throw 1; }, removeItem() { throw 1; } }); B.setRegOneTap(true); return B.regOneTap() === false; })());
+  const M = new Function("h", grab("const ATT_CODES=[", "\r\n];", "ATT_CODES") + "\n" + grab("function mkOneTap(who,onMark){", "\r\n}", "mkOneTap") + "\n" + grab("function attLabel(v){", "\r\n", "attLabel") + "\nreturn {mkOneTap,ATT_CODES};")(h);
   const got = []; const c = M.mkOneTap("Ann One, P1", v => { got.push(v); c.paint(v); });
   const [yes, no, more] = c.el.children; c.paint("");
   const state = () => [yes.className, no.className, more.value, more.className].join("|");
@@ -4292,6 +4287,8 @@ function v201Tests() {
   no.attrs.onClick(); t("one tap changes it to absent", got[1] === "absent" && state() === "|on-a|…|");
   const pick = v => { more.value = v; more.attrs.onChange({ target: more }); };
   pick("authorised"); t("the other marks are in the list, and show there", got[2] === "authorised" && state() === "||authorised|on-o");
+  const txt = v => more.children.find(o => o.attrs.value === v).textContent;
+  t("…the chosen one by its short name, which fits the box; the rest in full", txt("authorised") === "Auth" && txt("ill") === "I · Ill", txt("authorised"));
   pick("…"); t("choosing “…” changes nothing", got.length === 3 && more.value === "authorised");
   pick(""); t("Clear mark clears it", got[3] === "" && state() === "||…|");
   t("every mark LEX has can be given", M.ATT_CODES.every(x => ["present", "absent"].includes(x.v) || more.children.some(o => o.attrs.value === x.v)));
@@ -4307,7 +4304,10 @@ function v201Tests() {
   t("…judging each session by its own marks", r.set.join() === "p1:b:present");
   r = all({ p1: { a: "present", b: "" } }, "a"); t("…with nobody left, it marks nobody", r.set.length === 0 && /already has a mark/.test(r.toast));
   t("a one-tap mark saves through the same per-row path, and is logged", /const c=mkOneTap\(p\.name\+", "\+lbl,v=>\{\r\n\s+setAtt\(p\.attKey,sess,v,actName\);\r\n\s+logAction\("ATTENDANCE"/.test(src));
-  t("the dropdown register is still there for everyone else", has('if(showA2)tr3.appendChild(h("td",null,mkStaffAttSel(p,"a",p.attA)));') && has('"Use the dropdowns instead":"Try one-tap marking"'));
+  t("v202: it is the only layout: no switch, and nothing left of the dropdown register", !/regOneTap|setRegOneTap|mkStaffAttSel|Try one-tap|Use the dropdowns/.test(src));
+  t("…for P1, for P4, and P4 shown as the same as P1 when offsite", has('if(showA2)tr3.appendChild(tapCell(p,"a",tr3));') && has('}else if(showB2)tr3.appendChild(tapCell(p,"b",tr3));') && has('if(showB2&&_offsite2&&showA2){'));
+  t("House is hidden wherever the two-session phone layout applies", /@media\(max-width:600px\)\{\r\n  \.reg-table\.tap [^{]*\.reg-table\.tap \.reg-house\{display:none;\}/.test(src));
+  t("the admin registers keep their dropdowns", src.split("ATT_CODES.forEach(({v,short})=>{const o=h(\"option\",{value:v},short);").length - 1 === 2);
 }
 
 // ── summary ──────────────────────────────────────────────────────────────────
