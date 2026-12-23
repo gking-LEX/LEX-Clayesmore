@@ -1008,6 +1008,10 @@ var ENG_SRC = [
   grab("function _moveRunsOn(to,di){", "\r\n}", "_moveRunsOn"),
   grab("function pupilMovePlan(email,scope,to,ticks){", "\r\n}", "pupilMovePlan"),
   grab("function applyPupilMove(plan){", "\r\n}", "applyPupilMove"),
+  // v210: pupils who have left
+  grab("function _leaverKeeps(ne,di){", "\r\n", "_leaverKeeps"),
+  grab("function leaversWithEntries(){", "\r\n}", "leaversWithEntries"),
+  grab("function clearFutureEntries(emails){", "\r\n}", "clearFutureEntries"),
   // v209: undo
   grab("function _saveDateEntries(ne,want){", "\r\n}", "_saveDateEntries"),
   grab("let _undoList=[];", ";", "_undoList"),
@@ -1031,7 +1035,7 @@ var ENG = (w) => new Function("W", `
   function halfLabel(h){return h;}
   function autoLinkFormEmails(){return {linked:0,pending:0};}
   function logAction(a,d){actions.push(a+" "+d);}
-  function takeSnapshot(l){return W.onSnap?W.onSnap(l,allocRes):undefined;} function saveAll(){} function invalidateCaches(){}
+  function takeSnapshot(l){return W.onSnap?W.onSnap(l,allocRes):undefined;} function saveAll(){} function invalidateCaches(){_engMapCache=null;_allAllocEmailsCache=null;}
   let _halfDiMemo=null,_halfDiMemoSrc=null,_halfDiMemoLen=-1,_allAllocEmailsCache=null;const HALF_TERMS=["A1","A2","Sp1","Sp2","S1","S2"],asked=[];
   function confirm(m){asked.push(m);return !!W.confirmOk;} function toast(){}
   function autoRealloc(m){reruns.push(m);}
@@ -1044,6 +1048,7 @@ var ENG = (w) => new Function("W", `
   ${ENG_SRC}
   return {run(){runAllocEngineV12();return {res:allocRes,log:allocLog,wl:waitingList};},
     go(keep){runAllocEngineV12(keep);return {res:allocRes,log:allocLog,wl:waitingList,run:_allocLastRun};},
+    left:leaversWithEntries,clearLeft:clearFutureEntries,get forms(){return formData;},get wait(){return waitingList;},att:attendance,
     undo:undoChange,canUndo:_canUndo,state:_pupilState,note:_noteUndo,get undos(){return _undoList;},
     fresh(){_engMapCache=null;_allAllocEmailsCache=null;},busy:busiestDayCounts,perDay:getCountPerActDate,onDates:allocCountsOnDates,ifFull:confirmIfFull,asked,
     plan2:pupilMovePlan,apply:applyPupilMove,notes:pupilMoveNotes,gone,get pendingDel(){return _pendingOvrDel;},
@@ -4736,6 +4741,58 @@ function v209Tests() {
   t("real data: and nobody who had a place lost or changed it", others === 0 && gained <= 2, others + " changed, " + gained + " without a place given a freed one");
 }
 
+function v210Tests() {
+  S("v210 — A pupil who has left: Saturdays to come are cleared, the ones gone by are kept");
+  const D = [["12/12/2026", "A2"], ["09/01/2027", "Sp1"], ["16/01/2027", "Sp1"], ["23/01/2027", "Sp1"], ["27/02/2027", "Sp2"]].map(([full, half]) => ({ full, label: full, half }));
+  const e = x => x + "@example.test", P = x => ({ email: e(x), yg: "Year 10", forename: x });
+  const A = () => [{ n: "Golf", cap: 5, di: [0, 1, 2, 3, 4] }, { n: "Chess", cap: 5, di: [0, 1, 2, 3, 4] }, { n: "Art", cap: 5, di: [0, 1, 2, 3, 4] }];
+  const fd = x => ({ email: e(x), timestamp: "01/01/2027 10:00:00", s1c1: "Golf", s1c2: "", s1c3: "", s2c1: "Golf", s2c2: "", s2c3: "" }), row = (x, half, a) => ({ email: e(x), half, alloc: a, st: "1ST", lvl: 1 });
+  // zed has left: engine places in all three half-terms, an override in one, entries on two dates.
+  const W = o => ENG(Object.assign({ acts: A(), dates: D, pupils: [P("ann")], fd: [fd("ann"), fd("zed")], res: [row("zed", "A2", "Golf"), row("zed", "Sp1", "Golf"), row("zed", "Sp2", "Golf"), row("ann", "Sp1", "Golf")],
+    ao: { _term: "Spring", sp1: { [e("zed")]: "Chess" } }, ado: { ["1|" + e("zed")]: "Art", ["4|" + e("zed")]: "Art", ["4|" + e("ann")]: "Art" }, today: 20270117, online: true }, o));
+  const week = (w, x) => { w.fresh(); return [0, 1, 2, 3, 4].map(i => w.on(e(x), i) || "-").join(" "); };
+
+  let w = W(); const ann = week(w, "ann");
+  t("set-up: zed on 17 January", week(w, "zed") === "Golf Art Chess Chess Art");
+  const L = w.left();
+  t("the list names only those who have left, and only Saturdays to come", L.length === 1 && L[0].ne === e("zed") && L[0].on.map(x => x.di + x.act).join() === "3Chess,4Art" && L[0].forms === true);
+  w.setAllocOverrideReason("Sp1", e("zed"), "missed"); const reasonWas = !!w.ao._reason.sp1[e("zed")];
+  t("clearing says how many places went", w.clearLeft([e("zed")]) === 2);
+  t("gone from every Saturday to come; each one gone by is as it was", week(w, "zed") === "Golf Art Chess - -", week(w, "zed"));
+  t("nobody else changes", week(w, "ann") === ann && w.forms.length === 1);
+  t("no half-term place, override, reason or form choice is left to bring them back", !w.res.some(r => r.email === e("zed") && r.half !== "A2") && !(e("zed") in w.ao.sp1) && reasonWas && !w.ao._reason.sp1[e("zed")] && !w.forms.some(f => f.email === e("zed")));
+  t("the finished half-term is not rewritten", w.res.some(r => r.email === e("zed") && r.half === "A2") && !(("0|" + e("zed")) in w.ado));
+  t("the cloud is told: one entry off, and the kept Saturday written down", w.gone.join() === "4|" + e("zed") && w.sent.length === 1 && w.sent[0].di === 2 && w.sent[0].activity === "Chess", JSON.stringify([w.gone, w.sent]));
+  w.go("all"); t("the same after the allocation is run again", week(w, "zed") === "Golf Art Chess - -" && w.left().length === 0);
+  t("they are off the list, and a second clear does nothing", w.clearLeft([e("zed")]) === 0 && week(w, "zed") === "Golf Art Chess - -");
+
+  w = W(); t("a pupil still on the roster is never cleared, even if asked (two records, one deleted)", w.clearLeft([e("ann"), "Ann@Example.test"]) === 0 && week(w, "ann") === ann && w.forms.length === 2);
+  w = W({ pupils: [P("ann"), Object.assign(P("zoe"), { altEmails: [e("zed")] })] });
+  t("nor is an address that is somebody's other email", w.left().length === 0 && w.clearLeft([e("zed")]) === 0);
+  w = W({ pupils: [] }); t("blank addresses are ignored", w.clearLeft(["", null, undefined]) === 0);
+  w = W({ today: 20270123, att: { ["3|Chess|" + e("zed")]: { a: "present", b: "" } } });
+  t("today is kept once a register has been marked for them", w.clearLeft([e("zed")]) === 1 && week(w, "zed") === "Golf Art Chess Chess -", week(w, "zed"));
+  w = W({ today: 20270123 }); w.clearLeft([e("zed")]); t("…and cleared if it has not", week(w, "zed") === "Golf Art Chess - -");
+  w = W({ ao: { _term: "Spring", sp1: { "Zed@Example.test": "Chess" } } }); w.clearLeft(["ZED@example.test"]); t("capitals make no difference", !Object.keys(w.ao.sp1).length && w.left().length === 0);
+  w = W({ ado: { ["3|" + e("zed")]: "__UNASSIGNED__" }, res: [], ao: {} }); t("marked unassigned is not a place, so not listed", w.left().length === 0);
+
+  t("removing a pupil clears what is to come", has("pupils.splice(pidx,1);clearFutureEntries([p.email]);saveAll();"));
+  const im = src.slice(src.indexOf("function doPupilImport("), src.indexOf("function doPupilImport(") + 9000);
+  t("a full import offers to, only for the pupils it removed", /leaversWithEntries\(\)\.filter\(l=>leftNow\.some\(/.test(im) && im.indexOf("clearFutureEntries(leftOn") > im.indexOf("pupils=[...existingPupilMap.values()];invalidateCaches();"));
+  t("deleting everything is left to the health check alone, and it says so", (src.match(/cleanupPupilAllocations\(/g) || []).length === 2 && has('"Remove every trace"));') && !has("Remove all orphan references"));
+
+  if (!BK) { skip++; console.log("  SKIP  no backup — real leavers"); return; }
+  const c = x => JSON.parse(JSON.stringify(x)), nm = x => String(x || "").trim().toLowerCase();
+  const R = ENG({ acts: BK.acts, pupils: BK.pupils, dates: BK.dates, fd: c(BK.formData), ao: c(BK.allocOverrides), ado: c(BK.allocDateOverrides), res: c(BK.allocRes || []), att: c(BK.attendance || {}), today: 20261224, online: true });
+  R.fresh(); const on = new Set(BK.pupils.map(p => nm(p.email))), every = [...new Set(Object.keys(BK.allocDateOverrides).map(k => nm(k.slice(k.indexOf("|") + 1))).concat((BK.allocRes || []).map(r => nm(r.email)), [...on]))].filter(Boolean);
+  const past = i => { const q = BK.dates[i].full.split("/"); return +(q[2] + q[1] + q[0]) < 20261224; }, snap = f => JSON.stringify(every.map(x => BK.dates.map((_, i) => f(x, i) ? R.on(x, i) || "" : 0)));
+  const b1 = snap((x, i) => past(i)), b2 = snap((x, i) => !past(i) && on.has(x)), at = JSON.stringify(R.att), real = R.left(), n = real.reduce((q, l) => q + l.on.length, 0);
+  const did = R.clearLeft(real.map(l => l.ne)); R.fresh();
+  t("real data: every leaver's Saturdays to come are cleared", did === n && R.left().length === 0, real.length + " pupils, " + n + " places");
+  t("real data: every autumn Saturday, for everyone, is unchanged, and so are the registers", snap((x, i) => past(i)) === b1 && JSON.stringify(R.att) === at);
+  t("real data: nobody on the roster changes", snap((x, i) => !past(i) && on.has(x)) === b2);
+}
+
 // ── summary ──────────────────────────────────────────────────────────────────
 (async () => {
   try { await p0Tests(); }
@@ -4804,6 +4861,8 @@ function v209Tests() {
   catch (e) { fail++; failures.push("v208 → the tests threw: " + e.message); console.log("  FAIL  the v208 tests threw — " + (e.stack || e)); }
   try { v209Tests(); }
   catch (e) { fail++; failures.push("v209 → the tests threw: " + e.message); console.log("  FAIL  the v209 tests threw — " + (e.stack || e)); }
+  try { v210Tests(); }
+  catch (e) { fail++; failures.push("v210 → the tests threw: " + e.message); console.log("  FAIL  the v210 tests threw — " + (e.stack || e)); }
   try { await v186Tests(); }
   catch (e) { fail++; failures.push("v186 → the tests threw: " + e.message); console.log("  FAIL  the v186 tests threw — " + (e.stack || e)); }
   try { await blockTests(); }
