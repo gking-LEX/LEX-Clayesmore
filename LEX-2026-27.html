@@ -13,7 +13,7 @@
 // banner on every screen. After a reload into a current copy the list is shown, not lost.
 (function(W){
   'use strict';
-  var V=199;                                    // = CURRENT_VERSION without the "v" (lex-tests checks)
+  var V=200;                                    // = CURRENT_VERSION without the "v" (lex-tests checks)
   var JKEY='lex12-blockedwrites',MAXJ=300;
   var AUDIT=/\/rest\/v1\/(lex_log|lex_signins)(\?|$)/;   // the database records the version, never refuses
   var NOISE=/-(presence|appversion|synctest)/;           // lex_data keys that are nobody's edits
@@ -1193,7 +1193,7 @@ function buildExcelFilterPopup(opts){
 //   SYSTEM_YEAR_LABEL = "2026-27"
 //   PLANNING_YEAR_MODE = true  (shows yellow "Planning Year — not yet active" banner)
 //   LS_PREFIX = "lex12-"
-const CURRENT_VERSION = 'v199';
+const CURRENT_VERSION = 'v200';
 const DEBUG=false; // v121: gate verbose logs; console.error/warn stay live
 function dlog(){ if(DEBUG){ try{ console.log.apply(console,arguments); }catch(_){} } }
 // ── Admin allow-list (v109) ───────────────────────────────
@@ -6046,8 +6046,11 @@ function render(){
 }
 
 function renderTopbar(){
-  const us=getUnstaffed();const cl=getClashes();
-  const issues=Object.values(us).flat().length+cl.size;
+  // v200: Saturdays to come only, counted exactly as Pre-Flight counts them. It read "58 issues",
+  // 53 of them on Saturdays already past.
+  const _up=upcomingDis().map(di=>satIssues(di));
+  const _noStaff=_up.reduce((n,s)=>n+s.noStaff.length,0),_clash=_up.reduce((n,s)=>n+s.clashes.length,0);
+  const issues=_noStaff+_clash;
   const reminders=getAdminReminders();
   const bar=h("div",{className:"topbar"},
     h("img",{src:LEX_LOGO_DATA_URI,className:"logo-img",alt:"Clayesmore LEX",style:{height:"30px",width:"auto",flexShrink:0}}),
@@ -6056,7 +6059,7 @@ function renderTopbar(){
     h("div",{className:"topbar-right"},
       h("span",{id:"presence-dots",style:{display:"inline-flex",alignItems:"center",gap:"1px"}}),
       reminders.length>0?h("span",{className:"badge badge-amber",title:reminders.map(r=>r.m).join("\n")},"📌 "+reminders.length+" reminder"+(reminders.length>1?"s":"")):null,
-      issues>0?h("span",{className:"badge badge-amber"},issues+" issue"+(issues>1?"s":"")):h("span",{className:"badge badge-green"},"✓ All clear"),
+      issues>0?h("button",{className:"badge badge-amber",style:{border:"none",cursor:"pointer",fontFamily:"inherit"},title:"On Saturdays to come: "+_noStaff+" without staff, "+_clash+" staff double-booked. Open Pre-Flight.",onClick:()=>{currentTab="checks";render();}},issues+" issue"+(issues>1?"s":"")):h("span",{className:"badge badge-green"},"✓ All clear"),
       h("span",{id:"sync-badge",className:"badge badge-amber"},"..."),
       h("span",{id:"sync-indicator",style:{display:"none",alignItems:"center",gap:"4px",fontSize:"11px",color:"var(--text3)",fontStyle:"italic"}},
         h("span",{className:"spinner-tiny",style:{width:"10px",height:"10px",border:"2px solid var(--border)",borderTopColor:"var(--accent)",borderRadius:"50%",display:"inline-block",animation:"spin 0.8s linear infinite"}}),
@@ -14506,143 +14509,126 @@ function renderNotepad(el){
   buildNotepadSub();
 }
 
-function renderChecks(el){
-  const us=getUnstaffed();const cl=getClashes();const issues=[];
+// ── Pre-Flight (v200) ──────────────────────────────────────────────────────────────────────
+// It used to list 497 lines, 286 of them "errors": 265 were pupils correctly marked Out of school,
+// and 266 were on Saturdays already past, so the few that needed doing could not be found. It now
+// looks only at Saturdays to come, knows the standard entries that aren't activities, and groups
+// what is left: a Saturday at a time, then activities, then records.
+function upcomingDis(todayYmd){
+  const today=todayYmd||_todayYmd();
+  return sortedDateIndices().filter(di=>_pupilYmd(dates[di]&&dates[di].full)>=today);   // unreadable dates sort last and stay in
+}
+// What a per-date entry may hold besides an activity: Out of school, Supported Study, and the
+// designations. Compared without regard to case ("Out Of School" is in use).
+function _isStandardEntry(v){
+  const s=String(v||"").trim().toLowerCase();
+  return _isOutOfSchool(v)||s==="supported study"||getAllDesignations().some(d=>String(d.n||"").trim().toLowerCase()===s);
+}
+// One Saturday. noStaff: activities (or the P1/P4 half of one) with nobody on; short: fewer than
+// Staff needed; clashes: staff booked twice; stale: pupils set to something that isn't on.
+function satIssues(di){
+  const keys=saKeysForDate(di),out={di,noStaff:[],short:[],clashes:[],stale:[],noLetter:[]};
   acts.forEach(a=>{
-    if(!a.cap&&a.di.length>0)issues.push({t:"warn",m:a.n+": Capacity TBC"});
-    if(!a.lead&&a.di.length>0)issues.push({t:"warn",m:a.n+": Staff lead TBC"});
-    if(a.di.length>0&&(!a.ra||a.ra==="needed"))issues.push({t:"warn",m:a.n+": Risk assessment "+(a.ra==="needed"?"additional RA needed":"status not set")});
-    if(a.di.length>0&&a.provRA==="requested")issues.push({t:"info",m:a.n+": Provider RA requested but not yet received"});
+    if(a.type==="designation"||!(a.di||[]).includes(di))return;
+    const m=actStaffCellModel(a,di,keys),part=s=>m.sessions.length>1?" ("+(s.sess==="A"?"P1":"P4")+")":"";
+    if(!m.total){out.noStaff.push(a.n);return;}
+    m.sessions.forEach(s=>{if(!s.n)out.noStaff.push(a.n+part(s));else if(m.need&&s.n<m.need)out.short.push(a.n+part(s)+" "+s.n+" of "+m.need);});
   });
-  Object.entries(us).forEach(([di,al])=>{al.forEach(a=>issues.push({t:"info",m:a+" on "+dates[di]?.label+": no staff assigned"}));});
-  cl.forEach(k=>{const p=k.split("|");issues.push({t:"error",m:"CLASH: "+p[1]+" double-booked on "+dates[Number(p[0])]?.label});});
-  if(pupils.length===0)issues.push({t:"warn",m:"No pupils imported yet"});
-  if(!allocRes)issues.push({t:"info",m:"Allocation not yet run"});
-
-  // ── v50 data-integrity scans ──────────────────────────────────
-  // 1. Per-date overrides referencing activities that don't run on that date
+  const codes=new Set();
+  getClashes().forEach(k=>{const p=k.split("|");if(Number(p[0])===di)codes.add(p[1]);});
+  out.clashes=[...codes].sort();
+  keys.forEach(k=>{const p=k.split("|");if(p.length!==2)return;const v=saGet(k),a=v&&findActByName_exact(v);if(a&&isSplitAct(a))out.noLetter.push(p[1]+" ("+v+")");});
+  const by={};
   Object.keys(allocDateOverrides||{}).forEach(k=>{
-    const val=allocDateOverrides[k];
-    if(!val||val==="__UNASSIGNED__")return;
-    const parts=k.split("|");
-    const di=Number(parts[0]);const email=parts.slice(1).join("|");
-    const d=dates[di];if(!d)return;
-    const act=findActByName_exact(val);
-    if(!act){
-      issues.push({t:"error",m:"Stale override: "+email+" on "+(d.label||("#"+di))+" → \""+val+"\" (activity not found)"});
-      return;
-    }
-    if(!act.di.includes(di)){
-      issues.push({t:"error",m:"Stale override: "+email+" on "+(d.label||("#"+di))+" → \""+val+"\" (activity does not run that date)"});
-    }
+    const c=k.indexOf("|");if(Number(k.slice(0,c))!==di)return;
+    const v=allocDateOverrides[k];if(!v||v==="__UNASSIGNED__"||_isStandardEntry(v))return;
+    const a=findActByName_exact(v);if(a&&(a.di||[]).includes(di))return;
+    const p=findPupilByEmail(k.slice(c+1));if(!p)return;   // a leaver's leftover entry: nobody to move
+    (by[v]=by[v]||{act:v,known:!!a,names:[]}).names.push(((p.pref||p.forename||"")+" "+(p.surname||"")).trim()||k.slice(c+1));
   });
-
-  // 2. Dates with a blank half-term value
-  sortedDateIndices().forEach(di=>{ const d=dates[di];
-    if(!d.half||!String(d.half).trim()){
-      issues.push({t:"warn",m:"Date "+(d.label||("#"+di))+": no half-term value set (pupils can't be allocated)"});
-    }
-    // v77.1: also check the `full` field is parseable DMY. Anything else sorts
-    // to the end via the parseDateDmy sentinel and would appear visibly out of
-    // order on every display tab.
+  out.stale=Object.values(by);
+  out.n=out.noStaff.length+out.short.length+out.clashes.length+out.stale.reduce((n,s)=>n+s.names.length,0)+out.noLetter.length;
+  return out;
+}
+// Activities with something missing, only if they still have a Saturday to run.
+function activityIssues(todayYmd){
+  const up=upcomingDis(todayYmd),first=a=>up.find(di=>(a.di||[]).includes(di));
+  const live=acts.filter(a=>a.type!=="designation"&&first(a)!==undefined);
+  const g=[["No capacity set",a=>!a.cap],
+    ["No staff lead",a=>!a.lead&&!(isSplitAct(a)&&a.sessALead&&a.sessBLead)],
+    ["Additional risk assessment needed",a=>a.ra==="needed"],
+    ["Risk assessment status not set",a=>!a.ra],
+    ["Provider risk assessment requested, not yet received",a=>a.provRA==="requested"]];
+  return g.map(([m,f])=>({m,list:live.filter(f).map(a=>({n:a.n,di:first(a)})).sort((x,y)=>up.indexOf(x.di)-up.indexOf(y.di)||x.n.localeCompare(y.n))})).filter(x=>x.list.length);
+}
+function recordIssues(todayYmd){
+  const out=[],up=upcomingDis(todayYmd);
+  if(pupils.length===0)out.push({t:"warn",m:"No pupils imported yet"});
+  if(!allocRes)out.push({t:"info",m:"Allocation not yet run"});
+  sortedDateIndices().forEach(di=>{const d=dates[di];
+    if(!d.half||!String(d.half).trim())out.push({t:"warn",m:"Date "+(d.label||("#"+di))+": no half-term value set (pupils can't be allocated)"});
+    // v77.1: anything but DD/MM/YYYY sorts to the end via the parseDateDmy sentinel and shows out of order on every tab.
     const full=d.full;
-    if(!full||typeof full!=="string"||!/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(full.trim())){
-      issues.push({t:"error",m:"Date "+(d.label||("#"+di))+": 'full' value \""+(full||"")+"\" is not DD/MM/YYYY — will sort to end of every tab. Delete and re-add via Settings → Dates."});
-    }
+    if(!full||typeof full!=="string"||!/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(full.trim()))
+      out.push({t:"error",m:"Date "+(d.label||("#"+di))+": 'full' value \""+(full||"")+"\" is not DD/MM/YYYY — will sort to end of every tab. Delete and re-add via Settings → Dates."});
   });
-  // Informational: show date counts per half so anomalies are eyeball-detectable
-  const halfCounts={};
-  dates.forEach(d=>{if(d.half){halfCounts[d.half]=(halfCounts[d.half]||0)+1;}});
-
-  // 3. sa entries keyed "di|code" where the activity is split (should be "di|code|A" or "di|code|B")
-  Object.keys(sa).forEach(k=>{
-    const parts=k.split("|");
-    if(parts.length!==2)return; // only check 2-part keys
-    const actName=saGet(k);
-    if(!actName)return;
-    const act=findActByName_exact(actName);
-    if(!act)return;
-    if(isSplitAct(act)){
-      const di=Number(parts[0]);const code=parts[1];
-      issues.push({t:"warn",m:"Staff "+code+" on "+(dates[di]?.label||("#"+di))+": assigned to split activity \""+actName+"\" without session letter — reassign via Staff Calendar"});
-    }
-  });
-
-  // 4. Duplicate pupil records (same normalised email appears twice)
   const emailCounts={};
   pupils.forEach(p=>{const ne=normEmail(p.email);if(ne){emailCounts[ne]=(emailCounts[ne]||0)+1;}});
-  Object.entries(emailCounts).forEach(([ne,n])=>{
-    if(n>1)issues.push({t:"error",m:"Duplicate pupil record: "+ne+" appears "+n+" times"});
-  });
-
-  // 5. Pupils with no email
+  Object.entries(emailCounts).forEach(([ne,n])=>{if(n>1)out.push({t:"error",m:"Duplicate pupil record: "+ne+" appears "+n+" times"});});
   const noEmail=pupils.filter(p=>!normEmail(p.email));
-  if(noEmail.length){
-    noEmail.slice(0,5).forEach(p=>{
-      const n=((p.pref||p.forename||"")+" "+(p.surname||"")).trim()||"(blank name)";
-      issues.push({t:"warn",m:"Pupil \""+n+"\" has no email (cannot be allocated)"});
-    });
-    if(noEmail.length>5)issues.push({t:"warn",m:"… and "+(noEmail.length-5)+" more pupil(s) with no email"});
-  }
-
-  // 6. Consent-required activities with allocated pupils but no consent recorded
+  if(noEmail.length)out.push({t:"warn",m:noEmail.length+" pupil"+(noEmail.length===1?" has":"s have")+" no email, so can't be allocated: "+noEmail.slice(0,5).map(p=>((p.pref||p.forename||"")+" "+(p.surname||"")).trim()||"(blank name)").join(", ")+(noEmail.length>5?" …":"")});
+  // Consent-required activities with pupils on them on a Saturday to come but no consent recorded
   if(allocRes&&allocRes.length){
-    const engMap=buildEngMap();
-    const allNe=getAllAllocEmails();
-    const missingByAct={}; // actName → [pupil names]
+    const engMap=buildEngMap(),allNe=getAllAllocEmails();
     acts.forEach(a=>{
-      if(!a.consentReq)return;
-      if(!a.di||!a.di.length)return;
-      const allocatedNe=new Set();
-      a.di.forEach(di=>{
-        allNe.forEach(ne=>{
-          if(getEffectiveAllocOnDate(ne,di,engMap)===a.n)allocatedNe.add(ne);
-        });
-      });
-      allocatedNe.forEach(ne=>{
-        const cm=consentMap[ne]||{};
-        if(!cm[a.n]){
-          if(!missingByAct[a.n])missingByAct[a.n]=[];
-          const p=findPupilByEmail(ne);
-          const name=p?((p.pref||p.forename||"")+" "+(p.surname||"")).trim():ne;
-          missingByAct[a.n].push(name||ne);
-        }
-      });
-    });
-    Object.entries(missingByAct).forEach(([actName,names])=>{
-      issues.push({t:"warn",m:actName+" (consent required): "+names.length+" pupil(s) allocated without consent recorded — "+names.slice(0,3).join(", ")+(names.length>3?" …":"")});
+      if(!a.consentReq)return;const ne=new Set();
+      up.filter(di=>(a.di||[]).includes(di)).forEach(di=>allNe.forEach(e=>{if(getEffectiveAllocOnDate(e,di,engMap)===a.n&&!(consentMap[e]||{})[a.n]&&findPupilByEmail(e))ne.add(e);   // not leavers
+      }));
+      if(!ne.size)return;
+      const names=[...ne].map(e=>{const p=findPupilByEmail(e);return p?((p.pref||p.forename||"")+" "+(p.surname||"")).trim():e;});
+      out.push({t:"warn",m:a.n+" needs parental consent: not recorded for "+names.length+" pupil"+(names.length===1?"":"s")+" ("+names.slice(0,3).join(", ")+(names.length>3?" …":"")+")"});
     });
   }
-
-  el.appendChild(h("div",{className:"page-header"},h("h2",null,"Pre-Flight Checks")));
-
-  const errs=issues.filter(i=>i.t==="error").length;
-  const warns=issues.filter(i=>i.t==="warn").length;
-  const infos=issues.filter(i=>i.t==="info").length;
-
+  return out;
+}
+function renderChecks(el){
+  const sats=upcomingDis().map(satIssues),next=sats[0],later=sats.slice(1).filter(s=>s.n);
+  const ga=activityIssues(),rec=recordIssues(),actN=ga.reduce((n,g)=>n+g.list.length,0);
+  el.appendChild(h("div",{className:"page-header"},h("h2",null,"Pre-Flight Checks"),h("p",null,"What still needs doing for Saturdays to come. Past Saturdays aren't checked.")));
+  const card=(n,l)=>h("div",{className:"stat-card"},h("div",{className:"stat-val",style:{color:n?"var(--amber)":"var(--green)"}},n?String(n):"✓"),h("div",{className:"stat-label"},l));
   el.appendChild(h("div",{className:"stats-row mb-16"},
-    h("div",{className:"stat-card"},h("div",{className:"stat-val",style:{color:errs>0?"var(--red)":"var(--green)"}},errs),h("div",{className:"stat-label"},"Errors")),
-    h("div",{className:"stat-card"},h("div",{className:"stat-val",style:{color:warns>0?"var(--amber)":"var(--green)"}},warns),h("div",{className:"stat-label"},"Warnings")),
-    h("div",{className:"stat-card"},h("div",{className:"stat-val",style:{color:"var(--text3)"}},infos),h("div",{className:"stat-label"},"Info"))
-  ));
-
-  // Half-term date distribution (visual check for LEX Week / custom mislabelling)
-  if(Object.keys(halfCounts).length){
-    const halfRow=h("div",{className:"card card-pad mb-16",style:{fontSize:"11px"}});
-    halfRow.appendChild(h("div",{style:{fontWeight:600,marginBottom:"6px",color:"var(--text2)"}},"Dates per half-term"));
-    const row=h("div",{style:{display:"flex",flexWrap:"wrap",gap:"8px"}});
-    Object.entries(halfCounts).sort().forEach(([hv,n])=>{
-      row.appendChild(h("span",{style:{padding:"2px 8px",background:halfColorSoft(hv),color:halfColor(hv),borderRadius:"4px",fontWeight:600}},hv+": "+n+(n===1?" date":" dates")));
+    card(next?next.n:0,next?"Next Saturday, "+dates[next.di].label.replace("Sat ",""):"No Saturdays to come"),
+    card(later.reduce((n,s)=>n+s.n,0),"Later Saturdays"),card(actN,"Activity details"),card(rec.length,"Records")));
+  if(!(next&&next.n)&&!later.length&&!actN&&!rec.length){el.appendChild(h("div",{className:"alert alert-success",style:{fontSize:"14px",fontWeight:600}},"✓ All checks passed — ready to go!"));return;}
+  const line=(t,b,s)=>h("div",{className:"alert alert-"+t,style:{fontSize:"13px"}},h("strong",null,b),s?" "+s:"");
+  const sat=(s,open)=>{
+    const d=h("details",{className:"card card-pad mb-12",open:open?"":null});if(!open)d.removeAttribute("open");
+    d.appendChild(h("summary",{style:{cursor:"pointer",fontWeight:700,fontSize:"14px"}},dates[s.di].label+" · "+(s.n?s.n+" to sort out":"nothing to sort out")));
+    const b=h("div",{style:{marginTop:"10px"}});
+    if(s.clashes.length)b.appendChild(line("error","Staff double-booked:",s.clashes.join(", ")));
+    s.stale.forEach(x=>b.appendChild(line("error",x.names.length+" pupil"+(x.names.length===1?"":"s")+" set to “"+x.act+"”, "+(x.known?"which doesn't run that day:":"which isn't an activity:"),x.names.join(", "))));
+    if(s.noStaff.length)b.appendChild(line("warn","No staff ("+s.noStaff.length+"):",s.noStaff.join(", ")));
+    if(s.short.length)b.appendChild(line("warn","Fewer staff than needed ("+s.short.length+"):",s.short.join(", ")));
+    if(s.noLetter.length)b.appendChild(line("warn","On a split activity without P1 or P4 — reassign on the Staff Calendar:",s.noLetter.join(", ")));
+    d.appendChild(b);return d;
+  };
+  if(next)el.appendChild(sat(next,true));
+  later.forEach(s=>el.appendChild(sat(s,s.n<=10)));
+  if(ga.length){
+    const c=h("div",{className:"card card-pad mb-12"},h("div",{style:{fontWeight:700,fontSize:"14px",marginBottom:"8px"}},"Activity details (only activities still to run)"));
+    ga.forEach(g=>{
+      const by=new Map();g.list.forEach(x=>{if(!by.has(x.di))by.set(x.di,[]);by.get(x.di).push(x.n);});
+      const d=h("details",{style:{padding:"6px 0",borderTop:"1px solid var(--border)"}},h("summary",{style:{cursor:"pointer",fontSize:"13px"}},g.m+" ",h("strong",null,"("+g.list.length+")")));
+      by.forEach((ns,di)=>d.appendChild(h("div",{style:{fontSize:"12px",color:"var(--text2)",padding:"4px 0 4px 16px",lineHeight:"1.6"}},h("strong",null,"First runs "+dates[di].label.replace("Sat ","")+": "),ns.join(", "))));
+      c.appendChild(d);
     });
-    halfRow.appendChild(row);
-    el.appendChild(halfRow);
+    c.appendChild(h("p",{style:{fontSize:"12px",color:"var(--text3)",margin:"8px 0 0"}},"Change these in Settings → Activities."));
+    el.appendChild(c);
   }
-
-  if(issues.length===0){el.appendChild(h("div",{className:"alert alert-success",style:{fontSize:"14px",fontWeight:600}},"✓ All checks passed — ready to go!"));return;}
-  // Sort: errors first, then warnings, then info
-  const sortOrder={error:0,warn:1,info:2};
-  issues.sort((a,b)=>(sortOrder[a.t]||9)-(sortOrder[b.t]||9));
-  issues.forEach(x=>{el.appendChild(h("div",{className:"alert alert-"+(x.t==="error"?"error":x.t==="warn"?"warn":"info")},x.m));});
+  if(rec.length){el.appendChild(h("div",{style:{fontWeight:700,fontSize:"14px",margin:"16px 0 8px"}},"Records"));rec.forEach(r=>el.appendChild(line(r.t,"",r.m)));}
+  // Dates per half-term, to spot one filed under the wrong half
+  const hc={};dates.forEach(d=>{if(d.half)hc[d.half]=(hc[d.half]||0)+1;});
+  el.appendChild(h("p",{style:{fontSize:"12px",color:"var(--text3)",marginTop:"12px"}},"Dates per half-term: "+Object.keys(hc).sort((a,b)=>["A1","A2","Sp1","Sp2","S1","S2"].indexOf(a)-["A1","A2","Sp1","Sp2","S1","S2"].indexOf(b)).map(k=>halfLabel(k)+" "+hc[k]).join(" · ")));
 }
 
 // ═══════════════════════════════════════════════

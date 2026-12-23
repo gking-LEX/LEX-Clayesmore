@@ -4229,6 +4229,50 @@ function v199Tests() {
   t("on a phone: one-line title, no email crowding out Sign out, every tab showing", /\.portal-title\{[^}]*white-space:nowrap/.test(m) && /\.portal-wide\{display:none;\}/.test(m) && /\.portal-tabs\{flex-wrap:wrap/.test(m));
 }
 
+function v200Tests() {
+  S("v200 — Pre-Flight: Saturdays to come only, and only what needs doing");
+  // Invented activities, staff codes and pupils.
+  const D = [{ full: "05/12/2026", half: "A2" }, { full: "09/01/2027", half: "Sp1" }, { full: "16/01/2027", half: "Sp1" }];
+  const base = () => ({ dates: D, pupils: [{ email: "a@x.com", forename: "Ann", surname: "One" }, { email: "b@x.com", pref: "Bee", surname: "Two" }],
+    designations: [{ n: "OFF LEX" }], ado: {}, sa: {}, acts: [
+      { n: "Alpha", di: [0, 1, 2], lead: "AAA", cap: 9, ra: "done", sess: "A+B", sessA: "Alpha", sessB: "Alpha", staffReq: 2 },
+      { n: "Bravo then Charlie", di: [1], cap: 9, ra: "done", sess: "A+B", sessA: "Bravo", sessB: "Charlie", sessALead: "BBB", sessBLead: "CCC" },
+      { n: "Gone", di: [0], sess: "A+B", sessA: "Gone", sessB: "Gone" }, { n: "PREP", type: "designation", di: [1], sessA: "PREP", sessB: "PREP" }] });
+  const PF = w => new Function("W", `const {dates,pupils,designations,sa,acts}=W;const allocDateOverrides=W.ado,allocRes=[],consentMap={};let _clashesCache=null;
+    function _todayYmd(){return 20261223;} function normEmail(e){return String(e||"").trim().toLowerCase();} function findActByName_exact(n){return acts.find(a=>a.n===n)||null;}
+    function findPupilByEmail(e){return pupils.find(p=>p.email===e)||null;} function saGet(k){return sa[k]||null;} function saRole(){return "support";} function saCode(k){return k.split("|")[1];}
+    ${["function parseDateDmy(", "function sortedDateIndices(){", "function saKeysForDate(di){", "function getAllDesignations(){", "function getClashes(){", "function actStaffCellModel(a,di,keys){", "function upcomingDis(todayYmd){", "function _isStandardEntry(v){", "function satIssues(di){", "function activityIssues(todayYmd){"].map(a => grab(a, "\r\n}", a)).join("\n")}
+    ${["function _pupilYmd(", "function _isOutOfSchool(v){", "function isSplitAct(a){"].map(a => grab(a, "\r\n", a)).join("\n")}
+    return {upcomingDis,satIssues,activityIssues,_isStandardEntry};`)(w);
+  let W = base(), P = PF(W);
+  t("only today's and later Saturdays are checked", P.upcomingDis().join() === "1,2" && P.upcomingDis(20270109).join() === "1,2" && P.upcomingDis(20270110).join() === "2");
+  t("nobody on it: named once; a designation never is", P.satIssues(1).noStaff.join() === "Alpha,Bravo then Charlie");
+  W.sa = { "1|AAA": "Alpha", "1|DDD": "Alpha", "1|BBB|A": "Bravo" }; P = PF(W);
+  t("a split with one half covered names the empty half", P.satIssues(1).noStaff.join() === "Bravo then Charlie (P4)", P.satIssues(1).noStaff.join());
+  W.sa = { "1|AAA|A": "Alpha", "1|DDD": "Alpha", "1|BBB|A": "Bravo", "1|CCC|B": "Charlie" }; P = PF(W);
+  t("fewer than Staff needed is reported as short, with the numbers", P.satIssues(1).noStaff.length === 0 && P.satIssues(1).short.join() === "Alpha (P4) 1 of 2", JSON.stringify(P.satIssues(1)));
+  W.sa = { "1|AAA": "Alpha", "1|AAA|A": "Bravo", "1|AAA|B": "Charlie", "0|DDD": "Alpha", "0|DDD|A": "Gone" }; P = PF(W);
+  t("a double-booking is one clash, on its own Saturday", P.satIssues(1).clashes.join() === "AAA" && P.satIssues(2).clashes.length === 0);
+  W = base(); W.ado = { "1|a@x.com": "Out Of School", "1|b@x.com": "OFF LEX", "2|a@x.com": "supported study", "2|b@x.com": "PREP" }; P = PF(W);
+  t("THE NOISE: Out of school, Supported Study and designations are not errors, however typed", P.satIssues(1).stale.length === 0 && P.satIssues(2).stale.length === 0);
+  W.ado = { "1|a@x.com": "Gone", "1|b@x.com": "Gone", "2|a@x.com": "Typo Club", "1|left@x.com": "Gone", "2|b@x.com": "Alpha", "1|c@x.com": "__UNASSIGNED__" }; P = PF(W);
+  const s1 = P.satIssues(1).stale, s2 = P.satIssues(2).stale;
+  t("a real one is: pupils on something not running that day, grouped, by name", s1.length === 1 && s1[0].act === "Gone" && s1[0].known === true && s1[0].names.join() === "Ann One,Bee Two", JSON.stringify(s1));
+  t("…and one set to something that isn't an activity at all", s2.length === 1 && s2[0].act === "Typo Club" && s2[0].known === false);
+  t("each Saturday's total counts pupils, not lines", P.satIssues(1).n === P.satIssues(1).noStaff.length + 2);
+  const g = P.activityIssues(), of = m => (g.find(x => x.m === m) || { list: [] }).list.map(x => x.n).join();
+  t("missing details: only for activities still to run, and not for designations", !JSON.stringify(g).includes("Gone") && !JSON.stringify(g).includes("PREP"));
+  t("a split with a P1 and a P4 lead has its leads", of("No staff lead") === "", of("No staff lead"));
+  W.acts[1].sessBLead = ""; t("…and hasn't with one missing", (PF(W).activityIssues().find(x => x.m === "No staff lead") || { list: [] }).list.length === 1);
+  const RI = new Function("pupils", "acts", "consentMap", `const allocRes=[1],dates=[{full:"09/01/2027",half:"Sp1",label:"9 Jan"}];function sortedDateIndices(){return [0];} function upcomingDis(){return [0];}
+    function normEmail(e){return e;} function buildEngMap(){return {};} function getAllAllocEmails(){return ["a@x.com","b@x.com","left@x.com"];} function getEffectiveAllocOnDate(){return "Alpha";}
+    function findPupilByEmail(e){return pupils.find(p=>p.email===e)||null;}
+    ${grab("function recordIssues(todayYmd){", "\r\n}", "recordIssues")}
+    return recordIssues().map(r=>r.m);`)([{ email: "a@x.com", forename: "Ann", surname: "One" }, { email: "b@x.com", forename: "Bee", surname: "Two" }], [{ n: "Alpha", di: [0], consentReq: true }], { "b@x.com": { Alpha: 1 } });
+  t("missing consent counts current pupils only, not leavers", RI.length === 1 && /not recorded for 1 pupil \(Ann One\)/.test(RI[0]), RI.join("; "));
+  t("the top-bar count is Pre-Flight's own count, and opens it", has("const _up=upcomingDis().map(di=>satIssues(di));") && has('onClick:()=>{currentTab="checks";render();}},issues+" issue"'));
+}
+
 // ── summary ──────────────────────────────────────────────────────────────────
 (async () => {
   try { await p0Tests(); }
@@ -4279,6 +4323,8 @@ function v199Tests() {
   catch (e) { fail++; failures.push("v198 → the tests threw: " + e.message); console.log("  FAIL  the v198 tests threw — " + (e.stack || e)); }
   try { v199Tests(); }
   catch (e) { fail++; failures.push("v199 → the tests threw: " + e.message); console.log("  FAIL  the v199 tests threw — " + (e.stack || e)); }
+  try { v200Tests(); }
+  catch (e) { fail++; failures.push("v200 → the tests threw: " + e.message); console.log("  FAIL  the v200 tests threw — " + (e.stack || e)); }
   try { await v186Tests(); }
   catch (e) { fail++; failures.push("v186 → the tests threw: " + e.message); console.log("  FAIL  the v186 tests threw — " + (e.stack || e)); }
   try { await blockTests(); }
