@@ -13,7 +13,7 @@
 // banner on every screen. After a reload into a current copy the list is shown, not lost.
 (function(W){
   'use strict';
-  var V=210;                                    // = CURRENT_VERSION without the "v" (lex-tests checks)
+  var V=211;                                    // = CURRENT_VERSION without the "v" (lex-tests checks)
   var JKEY='lex12-blockedwrites',MAXJ=300;
   var AUDIT=/\/rest\/v1\/(lex_log|lex_signins)(\?|$)/;   // the database records the version, never refuses
   var NOISE=/-(presence|appversion|synctest)/;           // lex_data keys that are nobody's edits
@@ -1260,7 +1260,7 @@ function buildExcelFilterPopup(opts){
 //   SYSTEM_YEAR_LABEL = "2026-27"
 //   PLANNING_YEAR_MODE = true  (shows yellow "Planning Year — not yet active" banner)
 //   LS_PREFIX = "lex12-"
-const CURRENT_VERSION = 'v210';
+const CURRENT_VERSION = 'v211';
 const DEBUG=false; // v121: gate verbose logs; console.error/warn stay live
 function dlog(){ if(DEBUG){ try{ console.log.apply(console,arguments); }catch(_){} } }
 // ── Admin allow-list (v109) ───────────────────────────────
@@ -2243,6 +2243,7 @@ function migrateSA(){
   });
 }
 let pupils=[];
+let leavers={};   // v211: {email: name, year, house, tutor} of pupils taken off the roster
 let formData=[];
 let allocRes=null;
 let allocLog=[];
@@ -2666,10 +2667,10 @@ async function supaSet(key,value){
 // cleanly — and reports anything it could not re-apply instead of overwriting it.
 // updated_at is only a version token here, never compared as a time: each device's clock
 // writes it.
-const _BLOB_KEYS=["acts","staff","pupils","dates","priorytd","allocoverrides","allochistory","formdata","allocres","venues","consentmap","subgroups","notepad","designations"];
+const _BLOB_KEYS=["acts","staff","pupils","dates","priorytd","allocoverrides","allochistory","formdata","allocres","venues","consentmap","subgroups","notepad","designations","leavers"];
 const _BLOB_LABEL={acts:"Activities",staff:"Staff",pupils:"Pupils",dates:"Dates",priorytd:"Staff totals",allocoverrides:"Half-term overrides",
   allochistory:"Allocation history",formdata:"Form responses",allocres:"Allocation results",venues:"Venues",consentmap:"Consent",
-  subgroups:"Sub-groups",notepad:"Notepad",designations:"Designations"};
+  subgroups:"Sub-groups",notepad:"Notepad",designations:"Designations",leavers:"Pupils who have left"};
 let _blobStamps={};        // key → updated_at this tab last read or wrote; null = no row in the cloud yet
 let _blobStampH={};        // v175: key → hash of the value its stamp was loaded with (see _primeBlobBaseline)
 let _blobDirtyBase={};     // key → {stamp,h}: unsaved edits made on version `stamp`, value hash h (kept across a reload)
@@ -2766,6 +2767,7 @@ function _setStateForKey(k,v){
     case "subgroups":savedSubGroups=v;break;
     case "notepad":notepadText=v||"";break;
     case "designations":designations=v;break;
+    case "leavers":leavers=v;break;
   }
 }
 function _blobTypeOk(k,v){
@@ -3640,7 +3642,7 @@ async function loadFromSupabase(){
   await migrateToPerRowTables();
   // Note: "attendance" and "allocdateoverrides" are NO LONGER loaded from lex_data —
   // they come from the new per-row tables instead. The blob keys remain as historical.
-  const keys=["acts","staff","sa","pupils","dates","priorytd","allocoverrides","allochistory","formdata","allocres","venues","consentmap","subgroups","notepad","overview","designations"];
+  const keys=["acts","staff","sa","pupils","dates","priorytd","allocoverrides","allochistory","formdata","allocres","venues","consentmap","subgroups","notepad","overview","designations","leavers"];
 
   // v56: pool-friendly fetch — at most 3 concurrent requests instead of 19.
   // Free-tier Supabase has ~15-connection pool; with multiple admin tabs the old
@@ -3925,6 +3927,7 @@ function saveLocal(){
   _lsSet("lex12-priorytd",JSON.stringify(priorYTD));
   _lsSet("lex12-venues",JSON.stringify(venues));
   _lsSet("lex12-designations",JSON.stringify(designations));
+  _lsSet("lex12-leavers",JSON.stringify(leavers));
   _lsSet("lex12-subgroups",JSON.stringify(savedSubGroups));
   _lsSet("lex12-notepad",notepadText||"");
   _lsSet("lex12-allocdateoverrides",JSON.stringify(allocDateOverrides));
@@ -4049,6 +4052,7 @@ function _stateForKey(k){
     case "attendance":return attendance;
     case "overview":return overviewData;
     case "designations":return designations;
+    case "leavers":return leavers;
   }
   return null;
 }
@@ -4057,7 +4061,7 @@ function _stateForKey(k){
 // Wave 0 (Phase 1): "overview" likewise removed — it now lives in lex_overview and is written
 // by ovOverviewUpsert. Dropping it here is the §4 "switch writes" + "freeze blob" step: the
 // blob key lex12-overview stops being written from here on and stays as the frozen rollback anchor.
-const _ALL_KEYS=["acts","staff","sa","pupils","dates","priorytd","allocoverrides","allochistory","formdata","allocres","venues","consentmap","subgroups","notepad","designations"];
+const _ALL_KEYS=["acts","staff","sa","pupils","dates","priorytd","allocoverrides","allochistory","formdata","allocres","venues","consentmap","subgroups","notepad","designations","leavers"];
 function _refreshFingerprintsAfterLoad(){
   // Called after loadFromSupabase — record what we just got so we can detect future local changes
   // v169: a managed blob key's fingerprint is set by _applyCloudBlob, and stays at the CLOUD's
@@ -4410,7 +4414,7 @@ function getPupilsByComponent(componentName,session,di){
     const eff=getEffectiveAllocOnDate(ne,di,engMap);
     if(eff&&pairingNames.has(eff)&&!seen.has(ne)){
       seen.add(ne);
-      const p=findPupilByEmail(ne)||{};
+      const p=findPupilOrLeaver(ne)||{};
       result.push({email:ne,name:((p.pref||p.forename||"")+" "+(p.surname||"")).trim()||ne,surname:p.surname||"",yg:p.yg||"",house:p.house||"",tutor:p.tutor||"",pairing:eff});
     }
   });
@@ -4455,6 +4459,7 @@ function loadLocal(){
   _loadKey("allocres","allocres",v=>{allocRes=v;});
   _loadKey("venues",null,v=>{venues=v;});
   _loadKey("designations",null,v=>{if(Array.isArray(v))designations=v;});
+  _loadKey("leavers",null,v=>{if(_blobTypeOk("leavers",v))leavers=v;});
   _loadKey("subgroups",null,v=>{savedSubGroups=v;});
   _loadStr("notepad",v=>{notepadText=v;});
   _loadKey("attendance",null,v=>{attendance=v;});
@@ -4698,7 +4703,7 @@ function _fullBackupPayload(withLocalSnapshots){
     _createdAt:new Date().toISOString(),
     _appVersion:"v50",
     _lexVersion:CURRENT_VERSION,
-    acts,staff,sa,pupils,dates,priorYTD,
+    acts,staff,sa,pupils,leavers,dates,priorYTD,
     allocOverrides,allocDateOverrides,allocHistory,
     formData,allocRes,venues,consentMap,
     savedSubGroups,
@@ -4971,6 +4976,7 @@ async function _restoreFullBackup(data,label){
   if(Array.isArray(data.staff))staff=data.staff;
   if(data.sa&&typeof data.sa==="object")sa=data.sa;
   if(Array.isArray(data.pupils))pupils=data.pupils;
+  if(data.leavers&&_blobTypeOk("leavers",data.leavers))leavers=data.leavers;   // v211: a backup from before v211 has none: keep ours
   if(Array.isArray(data.dates))dates=data.dates;
   if(data.priorYTD&&typeof data.priorYTD==="object")priorYTD=data.priorYTD;
   if(data.allocOverrides&&typeof data.allocOverrides==="object")allocOverrides=data.allocOverrides;
@@ -4985,7 +4991,7 @@ async function _restoreFullBackup(data,label){
   if(data.attendance&&typeof data.attendance==="object")attendance=data.attendance;
   if(Array.isArray(data.activityLog))activityLog=data.activityLog;
   // v169: a confirmed restore replaces newer versions on purpose. v176: only the keys it restored.
-  markBlobsForOverwrite([["acts",Array.isArray(data.acts)],["staff",Array.isArray(data.staff)],["pupils",Array.isArray(data.pupils)],["dates",Array.isArray(data.dates)],
+  markBlobsForOverwrite([["acts",Array.isArray(data.acts)],["staff",Array.isArray(data.staff)],["pupils",Array.isArray(data.pupils)],["leavers",!!(data.leavers&&_blobTypeOk("leavers",data.leavers))],["dates",Array.isArray(data.dates)],
     ["priorytd",!!(data.priorYTD&&typeof data.priorYTD==="object")],["allocoverrides",!!(data.allocOverrides&&typeof data.allocOverrides==="object")],
     ["allochistory",Array.isArray(data.allocHistory)],["formdata",Array.isArray(data.formData)],["allocres",Array.isArray(data.allocRes)||data.allocRes===null],
     ["venues",Array.isArray(data.venues)],["consentmap",!!(data.consentMap&&typeof data.consentMap==="object")],["subgroups",Array.isArray(data.savedSubGroups)],
@@ -5212,6 +5218,44 @@ function cleanupPupilAllocations(ne){
   if(formData)formData=formData.filter(f=>normEmail(f.email)!==ne);
 }
 
+// ── v211: who they were ─────────────────────────────────────────────────────
+// Registers take names from the roster, so everyone who left turned into a dash on every register
+// they had been on. Their name, year, house and tutor are kept when they come off it: nothing
+// medical, no contacts. FOR SHOWING NAMES ONLY. Anything that counts, allocates or decides who is
+// here must go on using findPupilByEmail, or leavers would be given places again.
+function _leaverRecord(ne){
+  const l=Object.prototype.hasOwnProperty.call(leavers,ne)?leavers[ne]:null;
+  return l?Object.assign({},l,{email:ne,status:"Left",hasLeft:true}):null;
+}
+function findPupilOrLeaver(email){return findPupilByEmail(email)||_leaverRecord(normEmail(email));}
+function _leaverLabel(ne){const l=_leaverRecord(ne);return l?((l.pref||l.forename)+" "+l.surname).trim()+" ("+ne+")":ne;}
+// Call AFTER taking them off the roster; the caller saves. Anyone still on it, or back on it, is dropped.
+function rememberLeavers(list){
+  invalidateCaches();
+  const had=Object.keys(leavers).length;let n=0;
+  (list||[]).forEach(p=>{const ne=normEmail(p&&p.email);if(!ne.includes("@")||!(p.surname||p.forename||p.pref))return;
+    leavers[ne]={forename:p.forename||"",pref:p.pref||"",surname:p.surname||"",yg:p.yg||"",house:p.house||"",tutor:p.tutor||""};n++;});
+  Object.keys(leavers).forEach(ne=>{if(findPupilByEmail(ne))delete leavers[ne];});
+  if(had&&!Object.keys(leavers).length)_allowEmptySave("leavers");   // everyone is back: a genuine empty
+  return n;
+}
+// Addresses on a register or allocation that nobody can put a name to.
+function unnamedLeavers(){
+  const s=new Set(getAllAllocEmails()),known=new Set();
+  Object.keys(attendance||{}).forEach(k=>{const i=k.lastIndexOf("|"),a=getAtt(k);if(i>0&&(a.a||a.b))s.add(normEmail(k.slice(i+1)));});
+  pupils.forEach(p=>(p.altEmails||[]).forEach(e=>known.add(normEmail(e))));
+  return [...s].filter(ne=>ne&&!known.has(ne)&&!findPupilOrLeaver(ne));
+}
+// Names for those, from the pupil list in an older backup. Nothing else in the backup is used.
+function nameLeaversFrom(list){
+  const want=new Set(unnamedLeavers());
+  return rememberLeavers((Array.isArray(list)?list:[]).filter(p=>p&&want.has(normEmail(p.email))));
+}
+// Named leavers who were allocated on a Saturday that has gone, for the whole-school lists.
+function leaversOnDates(dis){
+  const eng=buildEngMap();
+  return Object.keys(leavers).filter(ne=>!findPupilByEmail(ne)&&dis.some(di=>_leaverKeeps(ne,di)&&getEffectiveAllocOnDate(ne,di,eng))).map(_leaverRecord);
+}
 // ── v210: pupils who have left ──────────────────────────────────────────────
 // Sixteen one-term boarders came off the roster in December and stayed on January registers.
 // Removing a pupil cleared nothing, and the clean-up button cleared the whole autumn as well.
@@ -5399,7 +5443,7 @@ function getPupilsOnActDate(actName,di){
   allNe.forEach(ne=>{
     const act=getEffectiveAllocOnDate(ne,di,engMap);
     if(act!==actName||!_countsOnDate(ne,di))return;
-    const p=findPupilByEmail(ne)||{};
+    const p=findPupilOrLeaver(ne)||{};
     result.push({name:((p.pref||p.forename||"")+" "+(p.surname||"")).trim()||ne,surname:p.surname||"",forename:p.forename||p.pref||"",yg:p.yg||"",house:p.house||"",ne});
   });
   result.sort(cmpPupilYgSurname);
@@ -5417,7 +5461,7 @@ function getPupilsOnActHalf(actName,half){
       const act=getEffectiveAllocOnDate(ne,di,engMap);
       if(act!==actName)return;
       seen.add(ne);
-      const p=findPupilByEmail(ne)||{};
+      const p=findPupilOrLeaver(ne)||{};
       result.push({name:((p.pref||p.forename||"")+" "+(p.surname||"")).trim()||ne,surname:p.surname||"",forename:p.forename||p.pref||"",yg:p.yg||"",house:p.house||"",ne});
     });
   });
@@ -11944,7 +11988,7 @@ function renderRegisters(el){
     const ne=normEmail(email);
     if(seen.has(ne))return;
     seen.add(ne);
-    const p=findPupilByEmail(email)||{};
+    const p=findPupilOrLeaver(email)||{};   // v211
     const attKey=di+"|"+actName+"|"+ne;
     const att=getAtt(attKey);
     pupilsForList.push({
@@ -12061,7 +12105,7 @@ function renderRegisters(el){
       const actPupils=[];const seen2=new Set();
       const addP2=(email)=>{
         const ne=normEmail(email);if(seen2.has(ne))return;seen2.add(ne);
-        const p=findPupilByEmail(email)||{};
+        const p=findPupilOrLeaver(email)||{};   // v211
         const ak=di+"|"+an+"|"+ne;
         const att=getAtt(ak);
         actPupils.push({surname:p.surname||"",forename:p.pref||p.forename||"",legal:p.forename||"",tutor:p.tutor||"",house:p.house||"",yg:p.yg||"",status:p.status||"",attA:att.a,attB:att.b,email:p.email||ne});
@@ -12134,7 +12178,7 @@ function renderRegisters(el){
       const allPresent=p.attA==="present"&&p.attB==="present";
       const tr2=h("tr",{style:{background:anyAbsent?"var(--red-soft)":allPresent?"var(--green-soft)":""}},
         h("td",{style:{color:"var(--text3)",fontSize:"11px"}},String(i+1)),
-        h("td",{style:{fontWeight:600}},p.surname||"—"),
+        h("td",{style:{fontWeight:600}},p.surname||(p.forename?"—":p.email),p.status==="Left"?h("span",{className:"badge",style:{marginLeft:"6px",fontSize:"9px"}},"Left"):null),   // v211
         h("td",null,p.forename||"—"),
         h("td",{style:{fontFamily:"var(--mono)",fontSize:"10px"}},p.tutor||"—"),
         h("td",null,p.house||"—"),
@@ -12186,7 +12230,7 @@ function renderWholeSchoolRegisters(el){
   const d=dates[di];if(!d){el.appendChild(h("div",{className:"alert alert-info"},"No dates configured."));return;}
 
   // Build full list once
-  const allPupils=[...pupils].filter(p=>p.email);
+  const allPupils=[...pupils].filter(p=>p.email).concat(leaversOnDates([di]));   // v211
   if(!allPupils.length){el.appendChild(h("div",{className:"alert alert-info"},"No pupils imported."));return;}
 
   // Pre-compute allocations
@@ -12355,7 +12399,7 @@ function renderWholeSchoolRegisters(el){
       const allPresent=attA==="present"&&attB==="present";
       const tr=h("tr",{style:{background:anyAbsent?"var(--red-soft)":allPresent?"var(--green-soft)":""}});
       tr.appendChild(h("td",{style:{color:"var(--text3)",fontSize:"10px"}},String(i+1)));
-      tr.appendChild(h("td",{style:{fontWeight:600}},p.surname||"—"));
+      tr.appendChild(h("td",{style:{fontWeight:600}},p.surname||"—",p.hasLeft?h("span",{className:"badge",style:{marginLeft:"6px",fontSize:"9px"}},"Left"):null));
       tr.appendChild(h("td",null,(p.pref||p.forename)||"—"));
       tr.appendChild(h("td",null,displayYg(p.yg)||"—"));
       tr.appendChild(h("td",null,p.house||"—"));
@@ -12425,7 +12469,8 @@ function renderTermSummary(el){
   const lexDates=dates.map((d,i)=>({...d,di:i})).filter(d=>HALF_TERMS.includes(d.half));
   if(!lexDates.length){el.appendChild(h("div",{className:"alert alert-info"},"No LEX dates configured."));return;}
 
-  const sorted=[...pupils].filter(p=>p.email).sort(cmpPupilYgSurname);
+  const _left=leaversOnDates(lexDates.map(d=>d.di));   // v211: listed, but left out of the percentages below
+  const sorted=[...pupils].filter(p=>p.email).concat(_left).sort(cmpPupilYgSurname);
 
   // Pre-compute allocations once for all pupils × dates (avoids 7K+ lookups during render)
   const _t0=performance.now();
@@ -12474,10 +12519,11 @@ function renderTermSummary(el){
   }},"📋 Export full term CSV (both sessions)"));
 
   // Attendance % summary bar
-  const totalPupils=sorted.length;
+  const totalPupils=sorted.length-_left.length;
   const totalSlots=lexDates.length*totalPupils;
   let totalPresent=0,totalMarked=0;
   sorted.forEach(p=>{
+    if(p.hasLeft)return;
     const ne=normEmail(p.email);
     lexDates.forEach(d=>{
       const a=getP1(ne,d.di);
@@ -12488,7 +12534,7 @@ function renderTermSummary(el){
   const pctMarked=totalSlots?Math.round(totalMarked/totalSlots*100):0;
   const pctPresent=totalMarked?Math.round(totalPresent/totalMarked*100):0;
   el.appendChild(h("div",{style:{display:"flex",gap:"20px",marginBottom:"14px",flexWrap:"wrap",fontSize:"12px",color:"var(--text2)"}},
-    h("span",null,"Pupils: ",h("b",null,totalPupils)),
+    h("span",null,"Pupils: ",h("b",null,totalPupils),_left.length?" (+ "+_left.length+" who have left)":""),
     h("span",null,"Dates: ",h("b",null,lexDates.length)),
     h("span",null,"P1 marked: ",h("b",null,pctMarked+"%")),
     h("span",null,"P1 present (of marked): ",h("b",{style:{color:pctPresent>=90?"var(--green)":pctPresent>=80?"var(--amber)":"var(--red)"}},pctPresent+"%"))
@@ -12546,7 +12592,7 @@ function renderTermSummary(el){
   sorted.forEach(p=>{
     const ne=normEmail(p.email);
     const tr=h("tr",{style:{borderBottom:"1px solid var(--border)"}});
-    tr.appendChild(h("td",{style:{...stickyStyle,fontWeight:600}},p.surname||"—"));
+    tr.appendChild(h("td",{style:{...stickyStyle,fontWeight:600}},p.surname||"—",p.hasLeft?h("span",{className:"badge",style:{marginLeft:"6px",fontSize:"9px"}},"Left"):null));
     tr.appendChild(h("td",{style:{...stickyStyle,left:"110px"}},(p.pref||p.forename)||"—"));
     tr.appendChild(h("td",{style:{padding:"2px 6px",color:"var(--text3)"}},displayYg(p.yg)||"—"));
     tr.appendChild(h("td",{style:{padding:"2px 6px",color:"var(--text3)"}},p.house||"—"));
@@ -12652,7 +12698,7 @@ function renderPupils(el){
           if(!confirm("Delete this incomplete pupil record?\n\n"+desc))return;
           const idx=pupils.indexOf(p);
           if(idx>=0)pupils.splice(idx,1);
-          clearFutureEntries([p.email]);   // v210
+          clearFutureEntries([p.email]);rememberLeavers([p]);   // v210, v211
           saveAll();toast("Removed incomplete record");
           _rerenderPupilsView();
         }},"🗑 Delete"));
@@ -12664,7 +12710,7 @@ function renderPupils(el){
         incompletePupils.forEach(p=>{
           const idx=pupils.indexOf(p);if(idx>=0)pupils.splice(idx,1);
         });
-        clearFutureEntries(incompletePupils.map(p=>p.email));   // v210
+        clearFutureEntries(incompletePupils.map(p=>p.email));rememberLeavers(incompletePupils);   // v210, v211
         saveAll();toast("Removed "+incompletePupils.length+" records");
         _rerenderPupilsView();
       }},"🗑 Delete all incomplete records"));
@@ -12674,7 +12720,7 @@ function renderPupils(el){
       const places=leavers.reduce((n,l)=>n+l.on.length,0);
       const clear=async list=>{
         const n=list.reduce((t,l)=>t+l.on.length,0),fm=list.filter(l=>l.forms).length;
-        if(!confirm("Clear "+n+" place"+(n===1?"":"s")+" on Saturdays to come for "+(list.length===1?list[0].ne:list.length+" pupils who are not on the roster")+"?\n\nPast Saturdays and registers are kept."+
+        if(!confirm("Clear "+n+" place"+(n===1?"":"s")+" on Saturdays to come for "+(list.length===1?_leaverLabel(list[0].ne):list.length+" pupils who are not on the roster")+"?\n\nPast Saturdays and registers are kept."+
           (fm?"\n\n"+(list.length===1?"They have":fm+" of them have")+" form choices, which go too. If that is a pupil's response under the wrong address, cancel and correct it on Paste Responses first.":"")))return;
         if(!(await snapshotBeforeAction("clearing entries for pupils who have left")))return;
         const done=clearFutureEntries(list.map(l=>l.ne));
@@ -12688,7 +12734,7 @@ function renderPupils(el){
       const list2=h("div",{style:{maxHeight:"160px",overflow:"auto",fontSize:"11px",fontFamily:"var(--mono)",background:"var(--surface)",padding:"6px 8px",borderRadius:"4px",marginBottom:"8px"}});
       leavers.forEach(l=>{
         const row=h("div",{style:{display:"flex",alignItems:"center",gap:"8px",padding:"3px 0",borderBottom:"1px dotted var(--border)"}});
-        row.appendChild(h("div",{style:{flex:1,fontSize:"10px",color:"var(--text2)",overflowWrap:"anywhere"}},h("b",null,l.ne)," · "+l.on.map(x=>(dates[x.di].label||dates[x.di].full)+": "+x.act).join(", ")));
+        row.appendChild(h("div",{style:{flex:1,fontSize:"10px",color:"var(--text2)",overflowWrap:"anywhere"}},h("b",null,_leaverLabel(l.ne))," · "+l.on.map(x=>(dates[x.di].label||dates[x.di].full)+": "+x.act).join(", ")));
         row.appendChild(h("button",{className:"btn btn-ghost btn-xs",style:{fontSize:"10px"},"aria-label":"Clear future Saturdays for "+l.ne,onClick:()=>clear([l])},"Clear"));
         list2.appendChild(row);
       });
@@ -12907,7 +12953,7 @@ function renderPupils(el){
         if(ne&&!importEmails.has(ne)){existingPupilMap.delete(k);removed++;leftNow.push(p);}
       }
     }
-    pupils=[...existingPupilMap.values()];invalidateCaches();
+    pupils=[...existingPupilMap.values()];rememberLeavers(leftNow);   // v211: and forgets anyone who is back
     // v210: the new list says who has left; it never cleared what they were down for.
     const leftOn=leaversWithEntries().filter(l=>leftNow.some(p=>normEmail(p.email)===l.ne));
     if(leftOn.length){
@@ -12926,16 +12972,39 @@ function renderPupils(el){
     onClick:async()=>{if(ta.value.trim()&&!(await snapshotBeforeAction("a pupil import (full sync)")))return;doPupilImport("sync");}},"🔄 Full Sync (replace list)"));
   btnRow.appendChild(h("button",{className:"btn btn-ghost",onClick:()=>{
     if(!confirm("Clear all "+pupils.length+" pupils?"))return;
-    pupils=[];saveAll();scrollPreservingRender();
+    const _all=pupils;pupils=[];rememberLeavers(_all);saveAll();scrollPreservingRender();
   }},"Clear All"));
   importCard.appendChild(btnRow);
   el.appendChild(importCard);
+  // ── v211: names for pupils who left before LEX kept them ──
+  const _noName=unnamedLeavers();
+  if(_noName.length){
+    const nc=h("div",{className:"card card-pad mb-16"});
+    nc.appendChild(h("div",{style:{fontWeight:600,fontSize:"13px",marginBottom:"4px"}},"Names of pupils who have left"));
+    nc.appendChild(h("p",{style:{fontSize:"12px",color:"var(--text2)",margin:"0 0 8px",lineHeight:1.5}},
+      _noName.length+(_noName.length===1?" person who has left shows":" people who have left show")+" on past registers without a name. Choose a LEX backup from before they left and LEX will take their names from it. Nothing else in the backup is used."));
+    const inp=h("input",{type:"file",accept:".json,application/json",style:{display:"none"},onChange:e=>{
+      const f=e.target.files[0];e.target.value="";if(!f)return;
+      const rd=new FileReader();
+      rd.onload=ev=>{let d=null;try{d=JSON.parse(ev.target.result);}catch(_){}
+        if(!d||!Array.isArray(d.pupils)){toast("That is not a LEX backup","err");return;}
+        const n=nameLeaversFrom(d.pupils);
+        if(!n){toast("None of them are in that backup. Try an older one.","err");return;}
+        logAction("LEAVERS_NAMED",n+" from "+f.name);saveAll();
+        const rest=unnamedLeavers().length;toast(n+" name"+(n===1?"":"s")+" added."+(rest?" "+rest+" still without one: try an older backup.":""));
+        _rerenderPupilsView();};
+      rd.onerror=()=>toast("Could not read that file","err");
+      rd.readAsText(f);
+    }});
+    nc.appendChild(inp);nc.appendChild(h("button",{className:"btn btn-ghost btn-sm",onClick:()=>inp.click()},"Choose a backup file"));
+    el.appendChild(nc);
+  }
 
   // ── Account Code Import (from iSAMS disbursement Pupil List) ──
   const acctCard=h("div",{className:"card card-pad mb-16"});
   acctCard.appendChild(h("div",{style:{fontWeight:600,fontSize:"13px",marginBottom:"4px"}},"Import Account Codes"));
   acctCard.appendChild(h("p",{style:{fontSize:"11px",color:"var(--text3)",marginBottom:"8px"}},"Paste the Pupil List tab from the iSAMS disbursement spreadsheet (columns: Account Code, Full Name, Gender, Boarding House, Year Code). Matches by surname + forename + house + year group."));
-  const acctTa=h("textarea",{rows:4,placeholder:"Account Code\tFull Name\tGender\tBoarding House\tYear Code\nACQU0001\tLewis Acquah\tM\tManor.\t13",style:{marginBottom:"8px"}});
+  const acctTa=h("textarea",{rows:4,placeholder:"Account Code\tFull Name\tGender\tBoarding House\tYear Code\nEXAM0001\tSam Example\tM\tManor.\t13",style:{marginBottom:"8px"}});
   acctCard.appendChild(acctTa);
   const acctMatchedDiv=h("div",null);
   acctCard.appendChild(h("button",{className:"btn btn-primary btn-sm",onClick:()=>{
@@ -13091,8 +13160,8 @@ function renderPupils(el){
         h("td",{style:{fontSize:"10px",color:p.med?"var(--red)":"var(--text3)",maxWidth:"120px",whiteSpace:"normal"}},editCell("med","160px")),
         h("td",{style:{fontSize:"10px",color:p.diet?"var(--amber)":"var(--text3)",maxWidth:"120px",whiteSpace:"normal"}},editCell("diet","160px")),
         h("td",null,h("button",{className:"btn btn-danger btn-xs",style:{fontSize:"9px",padding:"1px 5px"},onClick:()=>{
-          if(!confirm("Remove "+((p.pref||p.forename||"")+" "+(p.surname||"")).trim()+"?\n\nTheir form choices and Saturdays to come are cleared. Past Saturdays are kept."))return;
-          pupils.splice(pidx,1);clearFutureEntries([p.email]);saveAll();   // v210: it used to leave them on future registers
+          if(!confirm("Remove "+((p.pref||p.forename||"")+" "+(p.surname||"")).trim()+"?\n\nTheir form choices and Saturdays to come are cleared. Past Saturdays are kept, with their name."))return;
+          pupils.splice(pidx,1);clearFutureEntries([p.email]);rememberLeavers([p]);saveAll();   // v210: it used to leave them on future registers
           _rerenderPupilsView();
         }},"✕"))
       ));
@@ -13170,12 +13239,13 @@ function renderPupils(el){
       keys.forEach(e=>{
         const bits=Object.entries(orphans[e]).map(([k,n])=>n+" "+k+(n===1?"":"s")).join(", ");
         const row=h("div",{className:"flex",style:{gap:"8px",alignItems:"center",padding:"2px 0"}});
-        row.appendChild(h("span",{style:{fontFamily:"var(--mono)",fontSize:"10px",minWidth:"210px"}},e));
+        row.appendChild(h("span",{style:{fontFamily:"var(--mono)",fontSize:"10px",minWidth:"210px"}},_leaverLabel(e)));
         row.appendChild(h("span",{style:{color:"var(--text3)",flex:1}},bits));
         row.appendChild(h("button",{className:"btn btn-ghost btn-xs",style:{color:"var(--red)"},onClick:()=>{
           if(!confirm("Remove every trace of "+e+"?\n\nThis deletes their response, allocations, overrides and register entries. "+
             "If this pupil is coming back, re-add them with this exact address instead and everything reconnects."))return;
           cleanupPupilAllocations(e);
+          if(leavers[e]){delete leavers[e];if(!Object.keys(leavers).length)_allowEmptySave("leavers");}   // v211
           Object.keys(attendance||{}).forEach(k=>{const i=k.lastIndexOf("|");if(i>0&&normEmail(k.slice(i+1))===e)delete attendance[k];});
           logAction("ORPHAN_CLEANUP",e);
           saveAll();toast("Removed traces of "+e);
@@ -18740,7 +18810,7 @@ const ctrlRow=h("div",{className:"flex mb-12",style:{gap:"8px",flexWrap:"wrap"}}
       const actOnDate=act&&act.di.includes(di);
       function addP(email,pairing){
         const ne=normEmail(email);if(seen.has(ne))return;seen.add(ne);
-        const p=findPupilByEmail(email)||{};
+        const p=findPupilOrLeaver(email)||{};   // v211
         // In component mode, use the pupil's pairing (compound activity) as the attendance key
         // so attendance data is shared with the standard pairing register
         const attKeyName=isCompMode?(pairing||componentName):actName;
@@ -18957,7 +19027,7 @@ const ctrlRow=h("div",{className:"flex mb-12",style:{gap:"8px",flexWrap:"wrap"}}
         const engMap4=buildEngMap();const allNe4=getAllAllocEmails();
         const actPupilSet=new Set();
         actDi.forEach(adi=>{allNe4.forEach(ne4=>{if(getEffectiveAllocOnDate(ne4,adi,engMap4)===actName)actPupilSet.add(ne4);});});
-        const actPupilList=[...actPupilSet].map(ne4=>{const p4=findPupilByEmail(ne4);return{ne:ne4,name:p4?((p4.pref||p4.forename||"")+" "+(p4.surname||"")).trim():ne4,forename:p4?(p4.forename||p4.pref||""):"",surname:p4?(p4.surname||""):"",yg:p4?(p4.yg||""):"",house:p4?(p4.house||""):""};}).sort(cmpPupilYgSurname);
+        const actPupilList=[...actPupilSet].map(ne4=>{const p4=findPupilOrLeaver(ne4);return{ne:ne4,name:p4?((p4.pref||p4.forename||"")+" "+(p4.surname||"")).trim():ne4,forename:p4?(p4.forename||p4.pref||""):"",surname:p4?(p4.surname||""):"",yg:p4?(p4.yg||""):"",house:p4?(p4.house||""):""};}).sort(cmpPupilYgSurname);
         actPupilList.forEach(ap=>{
           const tr4=h("tr",null,h("td",{style:{fontWeight:500,whiteSpace:"nowrap",fontSize:"11px"}},ap.name));
           actDi.forEach(adi=>{
@@ -19021,7 +19091,7 @@ const ctrlRow=h("div",{className:"flex mb-12",style:{gap:"8px",flexWrap:"wrap"}}
       if(!actName)return;
       // Use shared helper (respects overrides), then enrich with tutor
       const allocated=getPupilsOnActHalf(actName,half).map(p=>{
-        const pupil=findPupilByEmail(p.ne)||{};
+        const pupil=findPupilOrLeaver(p.ne)||{};
         return{name:p.name,forename:pupil.forename||pupil.pref||"",surname:pupil.surname||"",yg:p.yg,house:(p.house||"").toUpperCase(),tutor:pupil.tutor||""};
       }).sort(cmpPupilYgSurname);
       if(!allocated.length){groupsDiv.appendChild(h("div",{className:"alert alert-info"},"No pupils allocated to "+actName+"."));return;}
@@ -19223,7 +19293,7 @@ const ctrlRow=h("div",{className:"flex mb-12",style:{gap:"8px",flexWrap:"wrap"}}
         allNe4.forEach(ne=>{
           const eff=getEffectiveAllocOnDate(ne,di,engMap);
           if(eff===actName&&!pupilMap.has(ne)){
-            const p=findPupilByEmail(ne)||{};
+            const p=findPupilOrLeaver(ne)||{};
             pupilMap.set(ne,{ne,name:((p.pref||p.forename||"")+" "+(p.surname||"")).trim()||ne,surname:p.surname||"",yg:p.yg||"",house:p.house||""});
           }
         });
