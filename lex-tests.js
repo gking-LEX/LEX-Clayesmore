@@ -4341,6 +4341,55 @@ function v203Tests() {
   t("text on a solid theme colour follows the theme", !/background:"var\(--(accent|purple|red)\)",color:"(#fff|white)"/.test(src) && !/\?"var\(--accent\)":"var\(--surface2\)",color:\w+\?"#fff"/.test(src));
 }
 
+function v204Tests() {
+  S("v204 — LEX's own bar and calendars on a phone");
+  const css = src.slice(src.indexOf("/* v204: LEX's own bar"), src.indexOf("/* v201: one-tap register marking */"));
+  const at = q => { const i = css.indexOf(q); let d = 0, j = css.indexOf("{", i); for (let k = j; k < css.length; k++) { if (css[k] === "{") d++; if (css[k] === "}" && --d === 0) return css.slice(j, k); } return ""; };
+  const mid = at("@media(max-width:1180px)"), sm = at("@media(max-width:600px)");
+  t("the bar wraps and scrolls away; only the tabs stay put", /\.topbar\{position:static;height:auto;[^}]*flex-wrap:wrap/.test(mid) && /\.nav\{top:0;\}/.test(mid));
+  t("these rules come after the older small-screen ones, which fixed the height", src.indexOf("/* v204: LEX's own bar") > src.indexOf("  .topbar{height:42px;}"));
+  const bar = grab("function renderTopbar(){", "\r\n}", "renderTopbar");
+  const more = bar.slice(bar.indexOf('h("div",{className:"tb-more"}'));
+  t("behind More: both views, sign out, snapshot, backup", ["Pupil view", "Staff view", "_signOutBtn()", "_snapBadge()", "_localBackupNudge()"].every(x => more.includes(x)));
+  t("never behind More: Save now and the sync badge", !more.includes("save-now-btn") && !more.includes("sync-badge"));
+  t("More opens them, and says so to a screen reader", /\.topbar\.open \.tb-more\{display:flex/.test(mid) && bar.includes('bar.classList.toggle("open")') && bar.includes('setAttribute("aria-expanded",String(on))'));
+  t("on a wide screen they show as before, with no More button", /\n\.tb-more\{display:flex/.test(css) && /\n\.topbar-right \.tb-menu\{display:none;\}/.test(css));
+  t("the open tab is scrolled into view", has('const on=nav.querySelector(".on");if(on)nav.scrollLeft='));
+  // The six columns hidden on a phone are the six between the name and the first date.
+  const cal = grab("function renderActCal(el){", "\r\n}\r\n", "renderActCal");
+  const heads = [...cal.matchAll(/hr1\.appendChild\(h\("th",\{[^\n]*?\},"([^"]+)"\)\);/g)].map(m => m[1]);
+  t("a phone hides Type to transport, and nothing else", heads.slice(0, 7).join() === "Activity,Type,Cap,Venue,Sess,Cost,🚌" && /\.actcal \.ac-row>\*:nth-child\(n\+2\):nth-child\(-n\+7\)\{display:none;\}/.test(sm), heads.join());
+  t("the dates row isn't one of the rows that rule touches", cal.includes('const hr2=h("tr");') && cal.includes('const hr1=h("tr",{className:"ac-row"});'));
+  t("filters fold only on a small screen, and the summary says what is on", cal.includes('matchMedia("(max-width:600px),(max-height:500px)").matches') && cal.includes("}:{})):el;") && cal.includes('"Filter and search · "'));
+  t("no filter is left outside the fold", ["_viewBar", "_termBar", "yb"].every(x => cal.includes("_fHost.appendChild(" + x + ")") && !cal.includes("el.appendChild(" + x + ")")) && cal.includes("_fHost.appendChild(_actSearchBox("));
+}
+
+function v205Tests() {
+  S("v205 — screens open on the current term: the term of the next LEX date");
+  const D = [["12/09/2026", "A1"], ["05/12/2026", "A2"], ["09/01/2027", "Sp1"], ["13/03/2027", "Sp2"], ["17/04/2027", "S1"], ["26/06/2027", "S2"]].map(([full, half]) => ({ full, half, label: full }));
+  const store = {}, LS = { getItem: k => k in store ? store[k] : null, setItem: (k, v) => { store[k] = String(v); } };
+  let now = 20261223;
+  const M = new Function("dates", "localStorage", "_todayYmd", [
+    grab("function parseDateDmy(", "\r\n}", "parseDateDmy"), grab("function _termOfHalf(", "\r\n", "_termOfHalf"), grab("function sortedDateIndices(){", "\r\n}", "sortedDateIndices"), grab("function nextLexDi(todayYmd){", "\r\n}", "nextLexDi"),
+    grab("function _termsPresent(){", "\r\n}", "_termsPresent"), grab("function _currentTermGuess(todayYmd){", "\r\n}", "_currentTermGuess"), grab("function _termQuickGet(){", "\r\n}", "_termQuickGet"), grab("function _termQuickSet(v){", "\r\n", "_termQuickSet")
+  ].join("\n") + "\nreturn {_currentTermGuess,_termQuickGet,_termQuickSet};")(D, LS, () => now);
+  const g = M._currentTermGuess;
+  t("THE ASK: over Christmas it is already Spring", g(20261223) === "Spring" && g(20261206) === "Spring");
+  t("on the last Autumn date it is still Autumn", g(20261205) === "Autumn");
+  t("after Spring's last date it is Summer, though still March", g(20270320) === "Summer" && g(20270313) === "Spring");
+  t("after the last date of the year it stays on Summer", g(20270801) === "Summer");
+  store["lex-term-quick"] = "Autumn";
+  t("an “Autumn” remembered from before no longer sticks", M._termQuickGet() === "");
+  M._termQuickSet("Autumn"); t("a term picked on purpose is remembered for now", M._termQuickGet() === "Autumn");
+  now = 20270401; t("…and let go when the term changes", M._termQuickGet() === "");
+  t("the Staff Calendar opens on it", has("const _ct=_currentTermGuess();staffCalTerm=_termsPresent.includes(_ct)?_ct:"));
+  t("Activities remembers a term the same way", has('_actCalPref("term-in")===_currentTermGuess()?_actCalPref("term"):""') && has('_actCalPref("term",v);_actCalPref("term-in",_currentTermGuess());'));
+  t("the Allocation Report opens on the next date's half-term", has('window._arHalf=halves.includes(_nh)?_nh:halves[0];'));
+  const sc = grab("function buildStaffCalTab(){", "\r\n  }\r\n", "buildStaffCalTab");
+  t("the staff portal's calendar shows one term, in its heading and its rows alike", (sc.match(/_scDis\.forEach\(/g) || []).length === 2 && !sc.includes("sortedDateIndices()") && sc.includes("window._staffCalPortalTerm=_currentTermGuess()"));
+  t("…and its totals still cover the whole year", sc.includes("const sumTotal=dates.length;"));
+}
+
 // ── summary ──────────────────────────────────────────────────────────────────
 (async () => {
   try { await p0Tests(); }
@@ -4397,6 +4446,10 @@ function v203Tests() {
   catch (e) { fail++; failures.push("v201 → the tests threw: " + e.message); console.log("  FAIL  the v201 tests threw — " + (e.stack || e)); }
   try { v203Tests(); }
   catch (e) { fail++; failures.push("v203 → the tests threw: " + e.message); console.log("  FAIL  the v203 tests threw — " + (e.stack || e)); }
+  try { v204Tests(); }
+  catch (e) { fail++; failures.push("v204 → the tests threw: " + e.message); console.log("  FAIL  the v204 tests threw — " + (e.stack || e)); }
+  try { v205Tests(); }
+  catch (e) { fail++; failures.push("v205 → the tests threw: " + e.message); console.log("  FAIL  the v205 tests threw — " + (e.stack || e)); }
   try { await v186Tests(); }
   catch (e) { fail++; failures.push("v186 → the tests threw: " + e.message); console.log("  FAIL  the v186 tests threw — " + (e.stack || e)); }
   try { await blockTests(); }
