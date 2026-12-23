@@ -347,24 +347,8 @@ S("v180 — Per-date import accepts designations (Out of school, Supported Study
 // ════════════════════════════════════════════════════════════════════════════
 S("v145 — Capacity counts pupils, not rows");
 {
-  const i = src.indexOf("  if(allocRes){\r\n    const _seenCap={};");
-  if (i < 0) throw new Error("missing anchor for capUsed");
-  const block = src.slice(i, src.indexOf("\r\n  }\r\n", i) + "\r\n  }".length);
-  const count = new Function("allocRes", "capUsed", "normEmail", block + "\nreturn capUsed;");
-  const six = Array.from({ length: 6 }, (_, n) => `p${n}@clayesmore.com`);
-  const dupRows = [];
-  six.forEach(e => { dupRows.push({ email: e, alloc: "Cookery", half: "A1" }); dupRows.push({ email: e, alloc: "Cookery", half: "A1" }); });
-  t("duplicate rows for one pupil count once", count(dupRows, { a1: {} }, ne).a1.Cookery === 6);
-  const twelve = Array.from({ length: 12 }, (_, n) => ({ email: `q${n}@c.com`, alloc: "Cookery", half: "A1" }));
-  t("a genuinely full activity still counts 12", count(twelve, { a1: {} }, ne).a1.Cookery === 12);
-  const both = [{ email: "a@x.com", alloc: "Cookery", half: "A1" }, { email: "a@x.com", alloc: "Cookery", half: "A2" }];
-  const r = count(both, { a1: {}, a2: {} }, ne);
-  t("halves counted separately", r.a1.Cookery === 1 && r.a2.Cookery === 1);
-  const two = [{ email: "a@x.com", alloc: "Cookery", half: "A1" }, { email: "a@x.com", alloc: "Chess", half: "A1" }];
-  const r2 = count(two, { a1: {} }, ne);
-  t("one pupil in two activities counts once in each", r2.a1.Cookery === 1 && r2.a1.Chess === 1);
-  t("rows with no email are still counted",
-    count([{ email: "", alloc: "X", half: "A1" }, { email: "", alloc: "X", half: "A1" }], { a1: {} }, ne).a1.X === 2);
+  // The per-half count of allocation rows this section tested went in v208: every screen now
+  // counts pupils on a date (see v208), where a duplicate row cannot count twice.
   t("engine allocates one response per pupil per half", has("const _seenPupil=new Set();"));
   t("duplicates are reported in the log", has("duplicate response(s) ignored"));
 }
@@ -1001,6 +985,14 @@ var ENG_SRC = [
   grab("function _preRunBackup(){", "\r\n}", "_preRunBackup"),
   // v206: places are protected
   grab("function buildEngMap(){", "\r\n}", "buildEngMap"),
+  grab("function _halfDiFor(half){", "\r\n}", "_halfDiFor"),   // v208: the shared count
+  grab("function getAllAllocEmails(){", "\r\n}", "getAllAllocEmails"),
+  grab("function _countsOnDate(ne,di){", "\r\n", "_countsOnDate"),
+  grab("function getCountPerActDate(){", "\r\n}", "getCountPerActDate"),
+  grab("function _capDates(half){", "\r\n}", "_capDates"),
+  grab("function busiestDayCounts(half,counts){", "\r\n}", "busiestDayCounts"),
+  grab("function confirmIfFull(name,half,email){", "\r\n}", "confirmIfFull"),
+  grab("function allocCountsOnDates(diList){", "\r\n}", "allocCountsOnDates"),
   grab("function _diHasHappened(di,todayYmd){", "\r\n}", "_diHasHappened"),
   grab("function _halfStarted(half,todayYmd){", "\r\n}", "_halfStarted"),
   grab("function _canKeepPlace(r,half,anyChoice){", "\r\n}", "_canKeepPlace"),
@@ -1016,6 +1008,15 @@ var ENG_SRC = [
   grab("function _moveRunsOn(to,di){", "\r\n}", "_moveRunsOn"),
   grab("function pupilMovePlan(email,scope,to,ticks){", "\r\n}", "pupilMovePlan"),
   grab("function applyPupilMove(plan){", "\r\n}", "applyPupilMove"),
+  // v209: undo
+  grab("function _saveDateEntries(ne,want){", "\r\n}", "_saveDateEntries"),
+  grab("let _undoList=[];", ";", "_undoList"),
+  grab("function _pupilState(ne){", "\r\n}", "_pupilState"),
+  grab("const _undoSig=", ";\r\n", "_undoSig"),
+  grab("function _noteUndo(ne,what,before){", "\r\n}", "_noteUndo"),
+  grab("function _canUndo(u){", "\r\n", "_canUndo"),
+  grab("function undoChange(u){", "\r\n}", "undoChange"),
+  grab("function _undoName(ne){", "\r\n", "_undoName"),
   grab("function pupilMoveNotes(plan,counts){", "\r\n}", "pupilMoveNotes"),
   grab("function runAllocEngineV12(keep,dry){", "\r\n}\r\n", "runAllocEngineV12")
 ].join("\n");
@@ -1031,17 +1032,20 @@ var ENG = (w) => new Function("W", `
   function autoLinkFormEmails(){return {linked:0,pending:0};}
   function logAction(a,d){actions.push(a+" "+d);}
   function takeSnapshot(l){return W.onSnap?W.onSnap(l,allocRes):undefined;} function saveAll(){} function invalidateCaches(){}
-  function confirm(){return !!W.confirmOk;} function toast(){}
+  let _halfDiMemo=null,_halfDiMemoSrc=null,_halfDiMemoLen=-1,_allAllocEmailsCache=null;const HALF_TERMS=["A1","A2","Sp1","Sp2","S1","S2"],asked=[];
+  function confirm(m){asked.push(m);return !!W.confirmOk;} function toast(){}
   function autoRealloc(m){reruns.push(m);}
   // v206: "today" is before every date unless a test says otherwise; per-date writes are recorded.
   function _todayYmd(){return W.today||20000101;} function saveLocal(){} function updateSyncBadge(){}
   let _lastUserActivity=0,_autosnapDirty=false;const attendance=W.att||{},consentMap=W.consent||{},gone=[];
-  function _queueOvrDelete(k){gone.push(k);} function _confirmedOvrDelete(){return Promise.resolve(true);}
+  function _updateUndoBtn(){} function _queueOvrDelete(k){gone.push(k);} function _confirmedOvrDelete(){return Promise.resolve(true);}
   let _pendingOvrDel=W.pendingDel||{},syncStatus="",supaClient=W.online?{}:null;const _touchedOvrKeys=new Set(),sent=[];
   function _savePendingOvrDel(){} function dateOvrWriteMany(rows){sent.push(...rows);return Promise.resolve(rows.map(()=>true));}
   ${ENG_SRC}
   return {run(){runAllocEngineV12();return {res:allocRes,log:allocLog,wl:waitingList};},
     go(keep){runAllocEngineV12(keep);return {res:allocRes,log:allocLog,wl:waitingList,run:_allocLastRun};},
+    undo:undoChange,canUndo:_canUndo,state:_pupilState,note:_noteUndo,get undos(){return _undoList;},
+    fresh(){_engMapCache=null;_allAllocEmailsCache=null;},busy:busiestDayCounts,perDay:getCountPerActDate,onDates:allocCountsOnDates,ifFull:confirmIfFull,asked,
     plan2:pupilMovePlan,apply:applyPupilMove,notes:pupilMoveNotes,gone,get pendingDel(){return _pendingOvrDel;},
     moves:allocReallocateMoves,summary:_allocRunSummary,plan:_pastPlan,pin:_keepPast,sent,get res(){return allocRes;},get ado(){return allocDateOverrides;},
     on(ne,di){_engMapCache=null;return getEffectiveAllocOnDate(ne,di,buildEngMap());},
@@ -4615,6 +4619,123 @@ function v207Tests() {
   t("real data: and nobody else loses or changes a place", others === 0, String(others));
 }
 
+function v208Tests() {
+  S("v208 — How full is it? Every screen counts pupils on the busiest Saturday");
+  const D = [["09/01/2027", "Sp1"], ["16/01/2027", "Sp1"], ["23/01/2027", "Sp1"], ["27/02/2027", "Sp2"]].map(([full, half]) => ({ full, label: full, half }));
+  const e = x => x + "@example.test", ppl = ["ann", "bea", "cal", "dee"].map(x => ({ email: e(x), yg: "Year 10", forename: x }));
+  const acts = () => [{ n: "Golf", cap: 2, di: [0, 1, 2, 3] }, { n: "Service", cap: 2, di: [2] }, { n: "Bikes", cap: 1, di: [0, 1, 2] }];
+  const res = (x, a, half) => ({ email: e(x), half: half || "Sp1", alloc: a, st: "1ST", lvl: 1 });
+  const W = o => { const w = ENG(Object.assign({ acts: acts(), dates: D, pupils: ppl, ao: {}, ado: {}, fd: [], res: [] }, o)); w.fresh(); return w; };
+
+  let w = W({ ado: { ["2|" + e("ann")]: "Service", ["2|" + e("bea")]: "Service" } });
+  t("pupils placed per date count (they counted as nobody)", w.busy("Sp1").Service === 2);
+  t("…so a full service day asks before adding one more", w.ifFull("Service", "Sp1", e("cal")) === false && /^Service is full: 2 of 2 on its busiest Saturday\./.test(w.asked[0]), w.asked[0]);
+  t("…and going ahead is allowed", W({ confirmOk: true, ado: { ["2|" + e("ann")]: "Service", ["2|" + e("bea")]: "Service" } }).ifFull("Service", "Sp1", e("cal")) === true);
+  t("a pupil already there is not counted against themselves", w.ifFull("Service", "Sp1", e("ann")) === true && w.asked.length === 1);
+  w = W({ ado: { ["0|" + e("ann")]: "Bikes", ["1|" + e("bea")]: "Bikes", ["2|" + e("cal")]: "Bikes" } });
+  t("a carousel of three, one a week, is 1 on the busiest day, not 3", w.busy("Sp1").Bikes === 1);
+  w = W({ res: [res("ann", "Golf"), res("bea", "Golf")], ado: { ["0|" + e("ann")]: "Bikes", ["1|" + e("ann")]: "Bikes", ["2|" + e("ann")]: "Bikes" } });
+  t("a place nobody uses is not counted as a pupil there", w.busy("Sp1").Golf === 1 && w.ifFull("Golf", "Sp1", e("cal")) === true && w.asked.length === 0);
+  t("a duplicate row for one pupil counts once", W({ res: [res("ann", "Golf"), res("ann", "Golf")] }).busy("Sp1").Golf === 1);
+  t("half-terms are separate", (() => { const b = W({ res: [res("ann", "Golf"), res("bea", "Golf", "Sp2"), res("cal", "Golf", "Sp2")] }); return b.busy("Sp1").Golf === 1 && b.busy("Sp2").Golf === 2; })());
+  const past = { ["0|" + e("ann")]: "Golf", ["0|" + e("bea")]: "Golf", ["1|" + e("ann")]: "Golf" };
+  t("before it starts, the busiest of all its Saturdays", W({ ado: past, today: 20270101 }).busy("Sp1").Golf === 2);
+  t("part way through, a busy Saturday already gone does not count", W({ ado: past, today: 20270110 }).busy("Sp1").Golf === 1);
+  t("once it is over, the busiest it was", W({ ado: past, today: 20270201 }).busy("Sp1").Golf === 2);
+  t("an activity with no capacity, or an entry that is no activity, never asks", w.ifFull("Out of school", "Sp1", e("cal")) === true && (() => { const a = acts(); a[0].cap = 0; const b = W({ acts: a, res: [res("ann", "Golf")] }); return b.ifFull("Golf", "Sp1", e("bea")) === true && !b.asked.length; })());
+
+  const left = { ["0|zed@example.test"]: "Golf", ["1|zed@example.test"]: "Golf", ["1|" + e("ann")]: "Golf" }, lv = W({ ado: left, today: 20270110 }).perDay();
+  t("a pupil who has left counts on a Saturday they were here for, not on one to come", lv["Golf|0"] === 1 && lv["Golf|1"] === 1);
+
+  t("…and the Allocation Report counts them the same way", (() => { const q = W({ res: [res("zed", "Golf")], today: 20270110 }).onDates([0, 1]); return q["0|Golf"] === 1 && !q["1|Golf"]; })());
+  t("cancelling the per-date warning puts the dropdown back", has('Continue?")){e.target.value="";return;}   // v208: it went on'));
+
+  const ro = grab("function renderAllocResults(", "\r\n}\r\n", "renderAllocResults"), wl = grab("function renderWaitingLists(el){", "\r\n}\r\n", "renderWaitingLists");
+  t("Results & Overrides and Waiting Lists both use it, and both ask", [ro, wl].every(x => x.includes("busiestDayCounts(") && x.includes("confirmIfFull(") && !x.includes("_seenCap")));
+  t("Activities' capacity table and Move a pupil use the same count", has("const abah=busiestDayCounts(half);") && has('["alloc","Busiest day"]') && has("counts=getCountPerActDate();   // v208"));
+  t("Venues shows that Saturday's pupils", has("const countByActDate=getCountPerActDate();   // v208: that Saturday's pupils") && src.split('const allocHere=countByActDate[a.n+"|"+di]||0;').length === 3);
+  t("nothing counts 'anyone there once in the half-term' any more, or only Summer", !has("getAllocByActHalf") && !has('allocByActHalf[a.n+"|S1"]'));
+
+  if (!BK) { skip++; console.log("  SKIP  no backup — real-data counts"); return; }
+  const c = x => JSON.parse(JSON.stringify(x)), R = ENG({ acts: BK.acts, pupils: BK.pupils, dates: BK.dates, fd: c(BK.formData), ao: c(BK.allocOverrides), ado: c(BK.allocDateOverrides), res: c(BK.allocRes || []), today: 20261224 });
+  R.fresh(); const all = BK.dates.map((_, i) => i), P = R.perDay(), Q = R.onDates(all), nm = x => String(x || "").trim().toLowerCase(), hand = {};
+  BK.pupils.forEach(p => { const x = nm(p.email); if (x) all.forEach(i => { const v = R.on(x, i); if (v) hand[v + "|" + i] = (hand[v + "|" + i] || 0) + 1; }); });
+  const flip = k => { const i = k.lastIndexOf("|"); return k.slice(i + 1) + "|" + k.slice(0, i); }, ahead = k => { const q = BK.dates[+k.slice(k.lastIndexOf("|") + 1)].full.split("/"); return +(q[2] + q[1] + q[0]) >= 20261224; };
+  const keys = Object.keys(Object.assign({}, P, hand)), off = keys.filter(ahead).filter(k => P[k] !== hand[k] || P[k] !== Q[flip(k)]);
+  t("real data: on every Saturday to come the shared count, the Allocation Report's and a count by hand agree", keys.length > 50 && off.length === 0, keys.filter(ahead).length + " activity-days, " + off.length + " differ");
+  t("real data: past Saturdays never show fewer than the roster's own", keys.every(k => ahead(k) || (P[k] || 0) >= (hand[k] || 0)));
+}
+
+function v209Tests() {
+  S("v209 — Undo: that pupil exactly as they were, and nobody else touched");
+  const D = [["09/01/2027", "Sp1"], ["16/01/2027", "Sp1"], ["23/01/2027", "Sp1"], ["06/02/2027", "Sp1"], ["27/02/2027", "Sp2"]].map(([full, half]) => ({ full, label: full, half }));
+  const e = x => x + "@example.test", ppl = ["ann", "bea", "cal"].map(x => ({ email: e(x), yg: "Year 10", forename: x }));
+  const A = () => [{ n: "Golf", cap: 1, di: [0, 1, 2, 4] }, { n: "Chess", cap: 5, di: [0, 1, 2, 3, 4] }, { n: "Art", cap: 5, di: [0, 1, 2] }, { n: "Service", cap: 9, di: [3] }];
+  const fd = (x, m, c) => ({ email: e(x), timestamp: "01/01/2027 10:0" + m + ":00", s1c1: c[0] || "", s1c2: c[1] || "", s1c3: "", s2c1: "", s2c2: "", s2c3: "" });
+  const W = o => { const w = ENG(Object.assign({ acts: A(), dates: D, pupils: ppl.slice(), ao: {}, ado: { ["3|" + e("ann")]: "Service" }, fd: [fd("ann", 1, ["Golf"]), fd("bea", 2, ["Golf", "Art"])] }, o)); w.go("all"); w.fresh(); return w; };
+  const week = (w, x) => [0, 1, 2, 3, 4].map(i => w.on(e(x), i) || "-").join(" "), core = (w, x) => { const s = w.state(e(x)); return JSON.stringify([s.ent, s.ovr, s.why, s.rows.map(r => [r.half, r.alloc, r.lvl, r.st, !!r.isOverride]).sort()]); };   // row order means nothing
+  const move = (w, x, sc, to, tk) => w.apply(w.plan2(e(x), sc, to, tk));
+
+  let w = W(), was = core(w, "ann"); move(w, "ann", { half: "Sp1" }, "Chess", { 3: true }); w.go("all");
+  t("a half-term move, the re-run after it, then undo: back exactly, one-off entry and engine place included", w.undos.length === 1 && /back as they were/.test(w.undo(w.undos[0])) && core(w, "ann") === was && w.undos.length === 0, core(w, "ann"));
+  w.go("all"); t("…and still after another run", core(w, "ann") === was && week(w, "ann") === "Golf Golf Golf Service -");
+  w = W(); was = core(w, "ann"); move(w, "ann", { half: "Sp1" }, "Chess"); w.undo(w.undos[0]); w.go("all");
+  t("undone before the re-run has happened: the same", core(w, "ann") === was);
+  w = W(); was = core(w, "ann"); move(w, "ann", { di: 1 }, "Chess"); w.undo(w.undos[0]);
+  t("one Saturday: its entry comes off, here and in the cloud", core(w, "ann") === was && w.gone.includes("1|" + e("ann")));
+  w = W({ online: true }); move(w, "ann", { di: 3 }, "Chess"); w.undo(w.undos[0]);
+  t("an entry that was replaced is written back to the cloud", w.on(e("ann"), 3) === "Service" && w.sent.length === 2 && w.sent[1].activity === "Service");
+
+  // Someone took the place in between.
+  w = W({ fd: [fd("ann", 1, ["Golf"])] }); move(w, "ann", { half: "Sp1" }, "Chess"); w.go("all");
+  w.ao.sp1[e("bea")] = "Golf"; w.go("all"); let msg = w.undo(w.undos[0]); w.go("all");
+  t("a place since given to someone else stays theirs, and the message says it is one over", week(w, "ann").startsWith("Golf Golf Golf") && week(w, "bea").startsWith("Golf Golf Golf") && /Golf now has 2 for 1 on 09\/01\/2027/.test(msg), msg);
+
+  // Changed again since.
+  w = W(); was = core(w, "ann"); move(w, "ann", { half: "Sp1" }, "Chess"); w.go("all"); move(w, "ann", { di: 1 }, "Art"); const first = w.undos[1], mid = core(w, "ann");
+  t("an earlier change cannot be undone over a later one", w.canUndo(first) === false && w.undo(first) === null && core(w, "ann") === mid);
+  w.undo(w.undos[0]); t("…but undoing the later one first makes it possible", w.canUndo(first) && !!w.undo(first) && core(w, "ann") === was);
+  w = W(); move(w, "ann", { half: "Sp1" }, "Chess"); w.ado["0|" + e("ann")] = "Art";
+  t("nor over a change that arrived from another device", w.undo(w.undos[0]) === null && w.on(e("ann"), 0) === "Art");
+  w = W(); move(w, "ann", { half: "Sp1" }, "Chess"); move(w, "bea", { di: 0 }, "Chess");
+  t("a change to a different pupil makes no difference", w.canUndo(w.undos[1]) === true);
+
+  // Reasons, clearing, capitals.
+  w = W({ ao: { sp1: { ["Ann@Example.test"]: "Art" } } }); w.setAllocOverrideReason("Sp1", e("ann"), "missed"); move(w, "ann", { half: "Sp1" }, "Chess"); w.undo(w.undos[0]);
+  t("an override that was replaced comes back with its reason", w.ao.sp1[e("ann")] === "Art" && Object.keys(w.ao.sp1).length === 1 && w.allocOverrideReason("Sp1", e("ann")) === "missed");
+  w = W({ ao: { sp1: { [e("ann")]: "Art" } } }); w.clearHalfOverride("Sp1", e("ann")); w.go("all"); const cl = w.undos.length;
+  w.undo(w.undos[0]); w.go("all"); t("clearing an override can be undone", cl === 1 && w.ao.sp1[e("ann")] === "Art" && week(w, "ann") === "Art Art Art Service -");
+
+  // Past Saturdays. Changed on 10 January, undone on the 17th.
+  t("a Saturday that has gone by since keeps what they did on it", later() === "Golf Chess Golf Service -", later());
+  function later() { const box = { acts: A(), dates: D, pupils: ppl.slice(), ao: {}, ado: { ["3|" + e("ann")]: "Service" }, fd: [fd("ann", 1, ["Golf"])], today: 20270110 }; const x = ENG(box); x.go("all"); x.fresh(); move(x, "ann", { half: "Sp1" }, "Chess"); x.go("all"); box.today = 20270117; x.undo(x.undos[0]); x.go("all"); return week(x, "ann"); }
+
+  const bx = { acts: A(), dates: D, pupils: ppl.slice(), ao: {}, ado: {}, fd: [fd("ann", 1, ["Golf"])], today: 20270110 }, pw = ENG(bx); pw.go("all"); pw.fresh();
+  move(pw, "ann", { di: 1 }, "Chess"); bx.today = 20270117; const pm = pw.undo(pw.undos[0]);
+  t("undoing a change to a Saturday now gone leaves the record of it, and says so", pw.on(e("ann"), 1) === "Chess" && /gone by stay as they are/.test(pm), pm);
+
+  w = W(); for (let i = 0; i < 12; i++) move(w, "ann", { di: 0 }, i % 2 ? "Golf" : "Chess");
+  t("the last ten are kept", w.undos.length === 10);
+  w = W(); w.note(e("ann"), "nothing", w.state(e("ann"))); t("a change that changed nothing is not listed", w.undos.length === 0);
+  w = W(); move(w, "ann", { half: "Sp1" }, "Chess"); t("the list says what changed", w.undos[0].what === "Golf → Chess, Sp1, 3 Saturdays", w.undos[0].what);
+  t("the log now says what each Saturday was before", w.actions.some(a => /was Golf/.test(a)));
+  t("every way of changing one pupil can be undone", (src.match(/_noteUndo\(/g) || []).length === 7, String((src.match(/_noteUndo\(/g) || []).length));
+
+  if (!BK) { skip++; console.log("  SKIP  no backup — real-data undo"); return; }
+  const c = x => JSON.parse(JSON.stringify(x)), nm = x => String(x || "").trim().toLowerCase();
+  const R = ENG({ acts: BK.acts, pupils: BK.pupils, dates: BK.dates, fd: c(BK.formData), ao: c(BK.allocOverrides), ado: c(BK.allocDateOverrides), res: c(BK.allocRes || []), today: 20261224 });
+  R.go("all"); R.fresh(); const all = BK.pupils.map(p => nm(p.email)).filter(Boolean), grid = () => all.map(x => BK.dates.map((_, i) => R.on(x, i) || "").join("~"));
+  const hv = BK.dates.some(d => d.half === "Sp1") ? "Sp1" : BK.dates[0].half, run = BK.acts.filter(a => a.di.some(i => BK.dates[i].half === hv)).map(a => a.n).concat("Out of school", "__UNASSIGNED__");
+  let tried = 0, bad = 0, others = 0; const g0 = grid();
+  all.filter((_, i) => i % 7 === 0).forEach((x, i) => { const st = R.state(x), sg = JSON.stringify([st.ent, st.ovr, st.why, st.rows.map(r => [r.half, r.alloc])]), p = R.plan2(x, { half: hv }, run[(i * 5) % run.length]); if (!p || !R.apply(p)) return; tried++;
+    if (p.method === "half") R.go("all"); if (!R.undo(R.undos[0])) bad++; if (p.method === "half") R.go("all");
+    const s2 = R.state(x); if (JSON.stringify([s2.ent, s2.ovr, s2.why, s2.rows.map(r => [r.half, r.alloc])]) !== sg) bad++; });
+  // A pupil with no place may have been given the one freed before the undo: they keep it, by design.
+  let gained = 0; grid().forEach((v, i) => { const a = g0[i].split("~"), b = v.split("~"); if (a.some((x, j) => x && x !== b[j])) others++; else if (v !== g0[i]) gained++; });
+  t("real data: change, re-run, undo, re-run leaves the pupil exactly as before", tried > 15 && bad === 0, tried + " tried, " + bad + " different");
+  t("real data: and nobody who had a place lost or changed it", others === 0 && gained <= 2, others + " changed, " + gained + " without a place given a freed one");
+}
+
 // ── summary ──────────────────────────────────────────────────────────────────
 (async () => {
   try { await p0Tests(); }
@@ -4679,6 +4800,10 @@ function v207Tests() {
   catch (e) { fail++; failures.push("v206 → the tests threw: " + e.message); console.log("  FAIL  the v206 tests threw — " + (e.stack || e)); }
   try { v207Tests(); }
   catch (e) { fail++; failures.push("v207 → the tests threw: " + e.message); console.log("  FAIL  the v207 tests threw — " + (e.stack || e)); }
+  try { v208Tests(); }
+  catch (e) { fail++; failures.push("v208 → the tests threw: " + e.message); console.log("  FAIL  the v208 tests threw — " + (e.stack || e)); }
+  try { v209Tests(); }
+  catch (e) { fail++; failures.push("v209 → the tests threw: " + e.message); console.log("  FAIL  the v209 tests threw — " + (e.stack || e)); }
   try { await v186Tests(); }
   catch (e) { fail++; failures.push("v186 → the tests threw: " + e.message); console.log("  FAIL  the v186 tests threw — " + (e.stack || e)); }
   try { await blockTests(); }

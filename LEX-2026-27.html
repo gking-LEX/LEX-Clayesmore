@@ -13,7 +13,7 @@
 // banner on every screen. After a reload into a current copy the list is shown, not lost.
 (function(W){
   'use strict';
-  var V=207;                                    // = CURRENT_VERSION without the "v" (lex-tests checks)
+  var V=209;                                    // = CURRENT_VERSION without the "v" (lex-tests checks)
   var JKEY='lex12-blockedwrites',MAXJ=300;
   var AUDIT=/\/rest\/v1\/(lex_log|lex_signins)(\?|$)/;   // the database records the version, never refuses
   var NOISE=/-(presence|appversion|synctest)/;           // lex_data keys that are nobody's edits
@@ -1260,7 +1260,7 @@ function buildExcelFilterPopup(opts){
 //   SYSTEM_YEAR_LABEL = "2026-27"
 //   PLANNING_YEAR_MODE = true  (shows yellow "Planning Year — not yet active" banner)
 //   LS_PREFIX = "lex12-"
-const CURRENT_VERSION = 'v207';
+const CURRENT_VERSION = 'v209';
 const DEBUG=false; // v121: gate verbose logs; console.error/warn stay live
 function dlog(){ if(DEBUG){ try{ console.log.apply(console,arguments); }catch(_){} } }
 // ── Admin allow-list (v109) ───────────────────────────────
@@ -5303,25 +5303,9 @@ function formatPupilHalfDisplay(info,halfOvr){
   const tail=info.unassignedDates?"; "+info.unassignedDates+" unassigned":"";
   return{text:primary+" + "+(sorted.length-1)+" more",detail:parts+tail,kind:"mixed"};
 }
-// Returns {actName|half: count} — unique pupils per activity per half-term
-// A pupil counts toward EVERY activity they attend on any date in that half
-function getAllocByActHalf(){
-  const m={};
-  const engMap=buildEngMap();
-  const allNe=getAllAllocEmails();
-  const halfSets={}; // actName|half → Set<ne>
-  dates.forEach((d,di)=>{
-    allNe.forEach(ne=>{
-      const act=getEffectiveAllocOnDate(ne,di,engMap);
-      if(!act)return;
-      const hk=act+"|"+d.half;
-      if(!halfSets[hk])halfSets[hk]=new Set();
-      halfSets[hk].add(ne);
-    });
-  });
-  Object.entries(halfSets).forEach(([k,s])=>{m[k]=s.size;});
-  return m;
-}
+// v208: someone no longer on the roster counts on the Saturdays they were here for, not on ones to
+// come. 16 pupils removed in December still had entries, eight of them for Year 9 activities in Spring.
+function _countsOnDate(ne,di){return !!findPupilByEmail(ne)||_diHasHappened(di);}
 // Returns {actName|di: count} — pupils on each activity on each specific date
 function getCountPerActDate(){
   const m={};
@@ -5330,12 +5314,38 @@ function getCountPerActDate(){
   dates.forEach((d,di)=>{
     allNe.forEach(ne=>{
       const act=getEffectiveAllocOnDate(ne,di,engMap);
-      if(!act)return;
+      if(!act||!_countsOnDate(ne,di))return;
       const k=act+"|"+di;
       m[k]=(m[k]||0)+1;
     });
   });
   return m;
+}
+// ── v208: how full is it? One answer, used by every screen ───────────────────
+// There were four. Results & Overrides and Waiting Lists counted half-term places, so everyone
+// placed per date (Years 9 and 13, nearly all of 12, every service day) counted as nobody: five
+// service groups that were full on the day read 0 and could be added to without a word. Activities
+// and Venues counted anyone there at least once in the half-term, so a carousel looked overfull.
+// Capacity is about one Saturday: the figure is the pupils there on the busiest Saturday still to
+// come, or of the whole half-term once it is over. The engine keeps its own count of places.
+function _capDates(half){
+  const all=_halfDiFor(half),ahead=all.filter(di=>!_diHasHappened(di));
+  return ahead.length?ahead:all;
+}
+// {activity: pupils on its busiest Saturday}
+function busiestDayCounts(half,counts){
+  const m={},c=counts||getCountPerActDate(),dis=new Set(_capDates(half));
+  Object.keys(c).forEach(k=>{const i=k.lastIndexOf("|");if(!dis.has(+k.slice(i+1)))return;
+    const a=k.slice(0,i);if(!(m[a]>=c[k]))m[a]=c[k];});
+  return m;
+}
+// The question asked before a half-term override onto a full activity. The pupil being moved is
+// not counted: they may already be there on one of the Saturdays. True = go ahead.
+function confirmIfFull(name,half,email){
+  const a=findActByName_exact(name);if(!a||!(a.cap>0))return true;
+  const ne=normEmail(email),c=getCountPerActDate(),eng=buildEngMap();
+  const n=Math.max(0,..._capDates(half).filter(di=>a.di.includes(di)).map(di=>(c[name+"|"+di]||0)-(getEffectiveAllocOnDate(ne,di,eng)===name?1:0)));
+  return n<a.cap||confirm(name+" is full: "+n+" of "+a.cap+" on its busiest Saturday. This adds one more; nobody else is moved.\n\nContinue?");
 }
 // Returns array of {name,yg,house,ne} for pupils on an activity on a specific date
 function getPupilsOnActDate(actName,di){
@@ -5344,7 +5354,7 @@ function getPupilsOnActDate(actName,di){
   const result=[];
   allNe.forEach(ne=>{
     const act=getEffectiveAllocOnDate(ne,di,engMap);
-    if(act!==actName)return;
+    if(act!==actName||!_countsOnDate(ne,di))return;
     const p=findPupilByEmail(ne)||{};
     result.push({name:((p.pref||p.forename||"")+" "+(p.surname||"")).trim()||ne,surname:p.surname||"",forename:p.forename||p.pref||"",yg:p.yg||"",house:p.house||"",ne});
   });
@@ -7119,7 +7129,6 @@ function renderActCal(el){
   // ── tbody ──────────────────────────────────────────────────────
   const tbody=h("tbody",null);
   const sortedActs=[..._shownActs].sort((a,b)=>a.n.localeCompare(b.n));   // v192: filtered
-  const allocByActHalf=getAllocByActHalf();
   const countByActDate=getCountPerActDate();
 
   sortedActs.forEach(a=>{
@@ -7137,9 +7146,7 @@ function renderActCal(el){
     ));
 
     // Cap + S1/S2 alloc sub-label
-    const s1c=allocByActHalf[a.n+"|S1"]||0,s2c=allocByActHalf[a.n+"|S2"]||0;
     const capCell=h("td",{style:{textAlign:"center",verticalAlign:"top",fontWeight:700,padding:"3px 3px",fontSize:"11px"}},a.cap?String(a.cap):"—");
-    if((s1c||s2c)&&a.cap)capCell.appendChild(h("div",{style:{fontSize:"8px",fontWeight:400,color:"var(--text3)"}},s1c+"/"+s2c));
     tr.appendChild(capCell);
 
 
@@ -7255,8 +7262,8 @@ function renderCapacity(el){
     const halfActNames=[...halfActsSet];
 
     const allocByAct={};
-    const abah=getAllocByActHalf();
-    halfActNames.forEach(n=>{allocByAct[n]=abah[n+"|"+half]||0;});
+    const abah=busiestDayCounts(half);   // v208
+    halfActNames.forEach(n=>{allocByAct[n]=abah[n]||0;});
     // For compulsory/designation with no alloc engine result:
     // Only use year-group count if there are also per-date overrides for this activity
     // (avoids inflating count for activities like Y11 THINK that are entirely separate from LEX allocation)
@@ -7292,7 +7299,7 @@ function renderCapacity(el){
     };}
     function capSI(key){return capSortKey===key?(capSortDir==="asc"?" ↑":" ↓"):" ↕";}
     const capTh=h("tr",null);
-    [["name","Activity"],["yg","Year Group"],["cap","Capacity"],["alloc","Allocated"],["pct","Fill %"],["v","Venue"],["cost","Cost"],["mb","Bus"]].forEach(([k,l])=>{
+    [["name","Activity"],["yg","Year Group"],["cap","Capacity"],["alloc","Busiest day"],["pct","Fill %"],["v","Venue"],["cost","Cost"],["mb","Bus"]].forEach(([k,l])=>{
       capTh.appendChild(h("th",{style:{cursor:"pointer",userSelect:"none"},onClick:capSort(k)},l,h("span",{style:{fontSize:"8px",opacity:capSortKey===k?1:0.3}},capSI(k))));
     });
     t.appendChild(h("thead",null,capTh));
@@ -7328,7 +7335,7 @@ function renderCapacity(el){
           if(left+pRect.width>window.innerWidth-8)left=window.innerWidth-pRect.width-8;
           if(left<8)left=8;
           popup.style.top=top+"px";popup.style.left=left+"px";
-          popup.appendChild(h("div",{style:{fontWeight:700,fontSize:"12px",color:gc(a.n),marginBottom:"6px",borderBottom:"1px solid var(--border)",paddingBottom:"4px"}},a.n+" — "+halfLabel+" ("+pupilData.length+")"));
+          popup.appendChild(h("div",{style:{fontWeight:700,fontSize:"12px",color:gc(a.n),marginBottom:"6px",borderBottom:"1px solid var(--border)",paddingBottom:"4px"}},a.n+" — "+halfLabel+" ("+pupilData.length+" over the half-term)"));
           const pt=h("table",{style:{width:"100%",fontSize:"11px"}});
           pt.appendChild(h("thead",null,h("tr",null,h("th",{style:{padding:"2px 6px"}},"Name"),h("th",{style:{padding:"2px 6px"}},"Year"),h("th",{style:{padding:"2px 6px"}},"House"))));
           const ptb=h("tbody",null);
@@ -7418,6 +7425,105 @@ function pupilMovePlan(email,scope,to,ticks){
     free.every(r=>r.on||(r.same&&r.runs)||(!r.now&&!r.runs))&&(free.some(r=>r.on)||had===to);
   return {ne,half,to,scope,rows,move,method:!move.length?"":asHalf?"half":"date"};
 }
+// Write some of a pupil's per-date entries, here and in the cloud. want: {di: activity}, "" = take it off.
+function _saveDateEntries(ne,want){
+  const sets=[];
+  Object.keys(want).forEach(d=>{const dk=d+"|"+ne;
+    if(!want[d]){if(allocDateOverrides[dk]!==undefined){delete allocDateOverrides[dk];_queueOvrDelete(dk);_confirmedOvrDelete(dk);}return;}
+    allocDateOverrides[dk]=want[d];_touchedOvrKeys.add(dk);
+    if(_pendingOvrDel[dk]){delete _pendingOvrDel[dk];_savePendingOvrDel();}
+    sets.push({di:+d,email:ne,activity:want[d]});});
+  _lastUserActivity=Date.now();_autosnapDirty=true;
+  if(!sets.length)return;
+  if(supaClient)dateOvrWriteMany(sets).then(ok=>{
+    ok.forEach((o,i)=>{if(o)_touchedOvrKeys.delete(sets[i].di+"|"+ne);});
+    if(ok.some(o=>!o)){syncStatus="error";updateSyncBadge();toast("The change did not reach the cloud — check connection","err");}
+  });
+  else sets.forEach(r=>_touchedOvrKeys.delete(r.di+"|"+ne));
+}
+// ── v209: undo, one pupil at a time ─────────────────────────────────────────
+// Moving a pupil back by hand was not the same as undoing: their place, the reason recorded for
+// an override and any one-off entries it replaced all had to be remembered. Each change made to one
+// pupil (Move a pupil, and the dropdowns) notes how they stood before and after. Undo puts back
+// "before", and only while they still stand as "after": a later change here or on another device
+// is never overwritten. Kept until the page is reloaded. Past Saturdays are not touched, and
+// nobody else is: a place since given to someone else stays theirs, and the message says so.
+let _undoList=[];   // newest first: {ne,what,at,before,after}
+function _pupilState(ne){
+  const s={ent:{},ovr:{},why:{},rows:(allocRes||[]).filter(r=>r&&normEmail(r.email)===ne).map(r=>JSON.parse(JSON.stringify(r)))};
+  dates.forEach((_,di)=>{const v=allocDateOverrides[di+"|"+ne];if(v!==undefined)s.ent[di]=v;});
+  Object.keys(allocOverrides).filter(ht=>ht.charAt(0)!=="_").sort().forEach(ht=>{const k=_halfOverrideKey(ht,ne);if(k==null)return;
+    s.ovr[ht]=allocOverrides[ht][k];s.why[ht]=allocOverrideReason(ht,ne);});
+  return s;
+}
+const _undoSig=s=>JSON.stringify([s.ent,s.ovr]);
+function _noteUndo(ne,what,before){
+  const after=_pupilState(ne);if(_undoSig(before)===_undoSig(after))return;
+  _undoList.unshift({ne,what,at:Date.now(),before,after});_undoList=_undoList.slice(0,10);
+  _updateUndoBtn();
+}
+function _canUndo(u){return !!findPupilByEmail(u.ne)&&_undoSig(_pupilState(u.ne))===_undoSig(u.after);}
+// Returns what to tell the user, or null if the pupil has changed since.
+function undoChange(u){
+  if(!_undoList.includes(u)||!_canUndo(u))return null;
+  const ne=u.ne,b=u.before,hts=[...new Set(Object.keys(b.ovr).concat(Object.keys(u.after.ovr)))].filter(ht=>b.ovr[ht]!==u.after.ovr[ht]);
+  const halves=[...new Set(dates.map(d=>(d&&d.half)||"S1"))].filter(hv=>hts.includes(hv.toLowerCase()));
+  const past=_pastPlan(halves,[ne]);
+  hts.forEach(ht=>{
+    const k=_halfOverrideKey(ht,ne);if(k!=null)delete allocOverrides[ht][k];
+    if(b.ovr[ht]!==undefined)(allocOverrides[ht]=allocOverrides[ht]||{})[ne]=b.ovr[ht];
+    setAllocOverrideReason(ht,ne,b.why[ht]||"");
+  });
+  // Their engine place too, or the run that follows would place them afresh in what is left.
+  if(halves.length)allocRes=(allocRes||[]).filter(r=>!r||normEmail(r.email)!==ne||!halves.includes(r.half)).concat(b.rows.filter(r=>halves.includes(r.half)));
+  _keepPast(past);
+  const want={},touched=[];let gone=false;
+  dates.forEach((_,di)=>{if(b.ent[di]===u.after.ent[di])return;if(_diHasHappened(di)){gone=true;return;}want[di]=b.ent[di]||"";});
+  if(hts.length&&dates.some((d,di)=>halves.includes((d&&d.half)||"S1")&&_diHasHappened(di)))gone=true;
+  _saveDateEntries(ne,want);
+  _undoList=_undoList.filter(x=>x!==u);
+  logAction("UNDO",ne+": "+u.what);
+  invalidateCaches();
+  if(hts.length){saveAll();if(halves.some(hv=>_formHalves().includes(hv)))autoRealloc("Places checked ✓");}else saveLocal();
+  _updateUndoBtn();
+  const c=getCountPerActDate(),eng=buildEngMap();
+  dates.forEach((d,di)=>{if(_diHasHappened(di)||!(di in want||halves.includes(d.half||"S1")))return;
+    const v=getEffectiveAllocOnDate(ne,di,eng),a=v&&findActByName_exact(v);
+    if(a&&a.cap>0&&(c[v+"|"+di]||0)>a.cap)touched.push(v+" now has "+c[v+"|"+di]+" for "+a.cap+" on "+(d.label||d.full));});
+  return "Undone: "+_undoName(ne)+" is back as they were"+(gone?" from the next Saturday on. Saturdays that have gone by stay as they are.":".")+(touched.length?" "+touched.join("; ")+".":"");
+}
+function _undoName(ne){const p=findPupilByEmail(ne);return p?((p.pref||p.forename||"")+" "+(p.surname||"")).trim():ne;}
+function _updateUndoBtn(){const b=document.getElementById("undo-open");if(!b)return;b.style.display=_undoList.length?"":"none";b.textContent="Undo a change ("+_undoList.length+")";}
+// The list, for the Undo box and under Move a pupil. done(message) after one is undone.
+function _undoListEl(done){
+  const el=h("div",null);
+  _undoList.forEach(u=>{const ok=_canUndo(u),t=new Date(u.at);
+    el.appendChild(h("div",{style:{display:"flex",gap:"10px",alignItems:"center",justifyContent:"space-between",padding:"8px 0",borderBottom:"1px solid var(--border)",fontSize:"13px"}},
+      h("div",null,h("b",null,_undoName(u.ne)),h("div",{style:{fontSize:"12px",color:"var(--text2)"}},String(t.getHours()).padStart(2,"0")+":"+String(t.getMinutes()).padStart(2,"0")+" · "+u.what),
+        ok?null:h("div",{style:{fontSize:"12px",color:"var(--amber)"}},"They have been changed again since, so this can't be undone.")),
+      ok?h("button",{className:"btn btn-ghost btn-sm","aria-label":"Undo: "+_undoName(u.ne)+", "+u.what,onClick:()=>{const m=undoChange(u);
+        if(!m)toast("They have been changed since. Nothing was undone.","err");done(m);}},"Undo"):null));});
+  return el;
+}
+function openUndoList(){
+  document.querySelectorAll(".undo-overlay").forEach(x=>x.remove());
+  const back=document.activeElement,ov=h("div",{className:"undo-overlay",style:{position:"fixed",top:"0",left:"0",right:"0",bottom:"0",zIndex:"1000",
+    background:"rgba(0,0,0,.35)",display:"flex",alignItems:"flex-start",justifyContent:"center",padding:"4vh 8px",overflow:"auto"}});
+  const box=h("div",{className:"card card-pad",role:"dialog","aria-modal":"true","aria-label":"Undo a change",style:{maxWidth:"560px",width:"100%",background:"var(--surface)"}});
+  const esc=e=>{if(e.key==="Escape")close();};
+  function close(){ov.remove();document.removeEventListener("keydown",esc);try{back&&back.focus();}catch(_){}}
+  function draw(msg){
+    box.innerHTML="";const x=h("button",{className:"btn btn-ghost btn-sm",onClick:close},"Close");
+    box.appendChild(h("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center"}},h("h3",{style:{margin:0,fontSize:"16px"}},"Undo a change"),x));
+    if(msg)box.appendChild(h("div",{className:"alert alert-success",role:"status",style:{marginTop:"10px"}},msg));
+    box.appendChild(_undoList.length?_undoListEl(m=>{const main=document.querySelector(".main");if(m&&main&&currentTab==="alloc"){main.innerHTML="";renderAlloc(main);}draw(m);})
+      :h("p",{style:{fontSize:"13px",color:"var(--text2)"}},"Nothing left to undo."));
+    box.appendChild(h("p",{style:{fontSize:"12px",color:"var(--text2)",margin:"10px 0 0",lineHeight:1.5}},"The last ten changes to single pupils made in this window, until it is reloaded. Undo puts that pupil back as they were. Nobody else is moved, and past Saturdays stay as they are."));
+    x.focus();
+  }
+  document.addEventListener("keydown",esc);ov.addEventListener("click",e=>{if(e.target===ov)close();});
+  ov.appendChild(box);document.body.appendChild(ov);draw("");
+}
 // Save a plan. Returns false if anything it was worked out from has changed since it was shown.
 function applyPupilMove(plan){
   if(!plan||!plan.move.length)return false;
@@ -7425,7 +7531,9 @@ function applyPupilMove(plan){
   const now=pupilMovePlan(plan.ne,plan.scope,plan.to,ticks);
   if(!now||JSON.stringify(now)!==JSON.stringify(plan))return false;
   const ne=plan.ne,ht=plan.half.toLowerCase(),name=plan.to==="__UNASSIGNED__"?"no activity":plan.to;
-  const list=plan.move.map(r=>dates[r.di].label||dates[r.di].full).join(", ");
+  const list=plan.move.map(r=>(dates[r.di].label||dates[r.di].full)+", was "+(r.now||"no activity")).join("; ");   // v209: with what it replaced
+  const before=_pupilState(ne),was=[...new Set(plan.move.map(r=>r.now||"no activity"))].join(", ");
+  const what=was+" → "+name+", "+(plan.move.length===1?(dates[plan.move[0].di].label||dates[plan.move[0].di].full):halfLabel(plan.half)+", "+plan.move.length+" Saturdays");
   if(plan.method==="half"){
     const past=_pastPlan([plan.half],[ne]),k=_halfOverrideKey(plan.half,ne),had=k==null?"":allocOverrides[ht][k];
     if(!allocOverrides[ht])allocOverrides[ht]={};
@@ -7433,23 +7541,17 @@ function applyPupilMove(plan){
     allocOverrides[ht][ne]=plan.to;
     _keepPast(past);
     if(had!==plan.to)setAllocOverrideReason(plan.half,ne,"");   // v167: a new value needs its own reason
-    plan.move.filter(r=>r.own).forEach(r=>{const dk=r.di+"|"+ne;delete allocDateOverrides[dk];_queueOvrDelete(dk);_confirmedOvrDelete(dk);});
+    _saveDateEntries(ne,Object.fromEntries(plan.move.filter(r=>r.own).map(r=>[r.di,""])));
+    _noteUndo(ne,what,before);
     logAction("OVERRIDE",ne+" ("+ht.toUpperCase()+"): "+(had||"—")+" → "+name+" (Move a pupil: "+list+")");
     invalidateCaches();saveAll();
     if(_formHalves().includes(plan.half))autoRealloc("Places checked ✓");
     return true;
   }
-  const rows=plan.move.map(r=>({di:r.di,email:ne,activity:plan.to}));
-  rows.forEach(r=>{const dk=r.di+"|"+ne;allocDateOverrides[dk]=plan.to;_touchedOvrKeys.add(dk);
-    if(_pendingOvrDel[dk]){delete _pendingOvrDel[dk];_savePendingOvrDel();}});
+  _saveDateEntries(ne,Object.fromEntries(plan.move.map(r=>[r.di,plan.to])));
+  _noteUndo(ne,what,before);
   logAction("OVERRIDE_DATE",ne+": → "+name+" (Move a pupil: "+list+")");
   invalidateCaches();saveLocal();
-  _lastUserActivity=Date.now();_autosnapDirty=true;
-  if(supaClient)dateOvrWriteMany(rows).then(ok=>{
-    ok.forEach((o,i)=>{if(o)_touchedOvrKeys.delete(rows[i].di+"|"+ne);});
-    if(ok.some(o=>!o)){syncStatus="error";updateSyncBadge();toast("The move did not reach the cloud — check connection","err");}
-  });
-  else rows.forEach(r=>_touchedOvrKeys.delete(r.di+"|"+ne));
   return true;
 }
 // What to know before saving. Nothing here stops the move.
@@ -7471,7 +7573,7 @@ function pupilMoveNotes(plan,counts){
 function openMovePupil(email){
   document.querySelectorAll(".move-pupil-overlay").forEach(x=>x.remove());
   const back=document.activeElement;
-  const st={ne:email?normEmail(email):"",scope:"",to:"",ticks:{},done:""};
+  const st={ne:email?normEmail(email):"",scope:"",to:"",ticks:{},done:"",undo:null};
   const ov=h("div",{className:"move-pupil-overlay",style:{position:"fixed",top:"0",left:"0",right:"0",bottom:"0",zIndex:"1000",
     background:"rgba(0,0,0,.35)",display:"flex",alignItems:"flex-start",justifyContent:"center",padding:"4vh 8px",overflow:"auto"}});
   const box=h("div",{className:"card card-pad",role:"dialog","aria-modal":"true","aria-label":"Move a pupil",
@@ -7487,7 +7589,9 @@ function openMovePupil(email){
     box.appendChild(h("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center"}},
       h("h3",{style:{margin:0,fontSize:"16px"}},"Move a pupil"),
       h("button",{className:"btn btn-ghost btn-sm",onClick:close},"Close")));
-    if(st.done)box.appendChild(h("div",{className:"alert alert-success",role:"status",style:{marginTop:"10px"}},st.done));
+    if(st.done)box.appendChild(h("div",{className:"alert alert-success",role:"status",style:{marginTop:"10px",display:"flex",gap:"10px",alignItems:"center",justifyContent:"space-between"}},h("span",null,st.done),
+      st.undo&&_undoList.includes(st.undo)?h("button",{className:"btn btn-ghost btn-sm",style:{flexShrink:0},onClick:()=>{const m=undoChange(st.undo);st.undo=null;
+        st.done=m||"They have been changed since. Nothing was undone.";redraw();draw(null);}},"Undo"):null));
     const p=st.ne?findPupilByEmail(st.ne):null;
     // 1. Who. Every year group: Results only searches the one showing.
     if(!p){
@@ -7518,8 +7622,8 @@ function openMovePupil(email){
     if(focusId)setTimeout(()=>{const f=document.getElementById(focusId);if(f)f.focus();},0);
     if(!dis.length)return;
     // 3. To what. Numbers are pupils on it that day, whichever way they were placed.
-    _engMapCache=null;const eng=buildEngMap(),counts={};
-    pupils.forEach(q=>{const e=normEmail(q.email);if(e&&e!==st.ne)dis.forEach(di=>{const v=getEffectiveAllocOnDate(e,di,eng);if(v)counts[v+"|"+di]=(counts[v+"|"+di]||0)+1;});});
+    _engMapCache=null;const eng=buildEngMap(),counts=getCountPerActDate();   // v208: the shared count, less this pupil
+    dis.forEach(di=>{const v=getEffectiveAllocOnDate(st.ne,di,eng);if(v&&counts[v+"|"+di])counts[v+"|"+di]--;});
     const to=h("select",{id:"mp-to",style:wide,onChange:e=>{st.to=e.target.value;st.ticks={};st.done="";draw("mp-to");}},h("option",{value:""},"Choose…"));
     const running=acts.filter(a=>dis.some(di=>a.di.includes(di))).sort((x,y)=>x.n.localeCompare(y.n));
     const group=(t,arr)=>{if(!arr.length)return;const g=h("optgroup",{label:t});arr.forEach(a=>{
@@ -7549,6 +7653,7 @@ function openMovePupil(email){
         if(!applyPupilMove(plan)){st.done="";draw();toast("Something changed since this was worked out. Check it and try again.","err");return;}
         const nm=(p.pref||p.forename||"")+" "+(p.surname||""),n=plan.move.length;
         st.done=nm.trim()+" moved to "+(plan.to==="__UNASSIGNED__"?"no activity":plan.to)+" on "+(n===1?(dates[plan.move[0].di].label||dates[plan.move[0].di].full):n+" Saturdays")+".";
+        st.undo=_undoList[0]||null;   // v209
         const ask=plan.method==="half"&&!allocOverrideReason(plan.half,plan.ne)&&overrideWantsReason(plan.half,plan.ne);
         st.ne="";st.to="";st.ticks={};redraw();draw(null);
         if(ask)askOverrideReason(plan.half,plan.ne);
@@ -7564,7 +7669,9 @@ function cmpPupilYgSurnameRaw(a,b){return ygRank(a.yg)-ygRank(b.yg)||(a.surname|
 function renderAlloc(el){
   el.appendChild(h("div",{className:"page-header",style:{display:"flex",alignItems:"flex-start",justifyContent:"space-between"}},
     h("div",null,h("h2",null,"Allocation Engine"),h("p",null,"Parse Google Form responses and allocate pupils to activities — fairness-weighted, with manual overrides")),
-    h("button",{className:"btn btn-primary",style:{flexShrink:0},onClick:()=>openMovePupil()},"Move a pupil")   // v207
+    h("div",{style:{display:"flex",gap:"6px",flexWrap:"wrap",justifyContent:"flex-end",flexShrink:0}},
+      h("button",{id:"undo-open",className:"btn btn-ghost",style:{display:_undoList.length?"":"none"},onClick:openUndoList},"Undo a change ("+_undoList.length+")"),   // v209
+      h("button",{className:"btn btn-primary",onClick:()=>openMovePupil()},"Move a pupil"))   // v207
   ));
 
   // Sub-tabs for Alloc page (v64: reordered — admin-most-used first)
@@ -8728,22 +8835,8 @@ function renderAllocResults(el){
   const s2Di=dates.map((_,i)=>i).filter(i=>dates[i].half===_h2());
   const s1Acts=[...acts.filter(a=>a.di.some(d=>s1Di.includes(d))).map(a=>a.n),"Out of school","Supported Study"].sort();
   const s2Acts=[...acts.filter(a=>a.di.some(d=>s2Di.includes(d))).map(a=>a.n),"Out of school","Supported Study"].sort();
-  const capUsed={};HALF_TERMS.forEach(h=>{capUsed[h.toLowerCase()]={};});
-  // v145: count DISTINCT PUPILS, not allocation rows. This counted rows, while the
-  // Activities view counts distinct emails — so a duplicate allocation row for one pupil
-  // made an activity read as fuller here than it was there, and could mark it (FULL) and
-  // fire the over-capacity warning while the activity list showed spare places.
-  if(allocRes){
-    const _seenCap={};
-    allocRes.filter(r=>r.alloc).forEach(r=>{
-      const ht=r.half.toLowerCase();const ne=normEmail(r.email);
-      if(!capUsed[ht])capUsed[ht]={};
-      const k=ht+"|"+r.alloc+"|"+ne;
-      if(ne&&_seenCap[k])return;   // same pupil, same activity, same half — already counted
-      if(ne)_seenCap[k]=true;
-      capUsed[ht][r.alloc]=(capUsed[ht][r.alloc]||0)+1;
-    });
-  }
+  const capUsed={},_dayCounts=getCountPerActDate();   // v208
+  HALF_TERMS.forEach(h=>{capUsed[h.toLowerCase()]=busiestDayCounts(h,_dayCounts);});
 
   // Build engine map ONCE — reused by getPupilHalfInfo below and later consent logic
   const _rowEngMap=buildEngMap();
@@ -8820,7 +8913,7 @@ function renderAllocResults(el){
     if(m)return m;
     m={};
     const used=capUsed[ht]||{};
-    acts.forEach(a=>{const cap=a.cap||0;if(cap>0&&(used[a.n]||0)>=cap)m[a.n]=true;});
+    acts.forEach(a=>{const cap=a.cap||0;if(cap>0)m[a.n]={full:(used[a.n]||0)>=cap,n:" ("+(used[a.n]||0)+"/"+cap+")"};});
     _fullMapCache[ht]=m;
     return m;
   }
@@ -8952,15 +9045,15 @@ function renderAllocResults(el){
             const maskingPdos=halfDiForWarn.filter(di=>!_diHasHappened(di)&&allocDateOverrides[di+"|"+ne]!==undefined);   // v206: past dates keep theirs on purpose
             if(maskingPdos.length>0){
               const dateLabels=maskingPdos.map(di=>dates[di]?.label||("#"+di)).join(", ");
-              if(!confirm("Heads up: "+ne+" has per-date overrides on "+maskingPdos.length+" date(s) in "+halfKey+": "+dateLabels+".\n\nPer-date overrides take priority, so this half-term override will only apply to dates WITHOUT a per-date override.\n\nContinue?"))return;
+              if(!confirm("Heads up: "+ne+" has per-date overrides on "+maskingPdos.length+" date(s) in "+halfKey+": "+dateLabels+".\n\nPer-date overrides take priority, so this half-term override will only apply to dates WITHOUT a per-date override.\n\nContinue?")){e.target.value="";return;}   // v208: it went on showing the one not chosen
             }
           }
-          const _past=_pastPlan([half],[ne]);   // v206
+          const _past=_pastPlan([half],[ne]),_before=_pupilState(ne);   // v206, v209
           if(!val){delete allocOverrides[ht][ne];}
           else if(val==="__UNASSIGNED__"){allocOverrides[ht][ne]="__UNASSIGNED__";}
-          else{const act=findActByName_exact(val);if(act&&act.cap>0){const used=capUsed[ht][val]||0;if(used>=act.cap){if(!confirm(val+" is full ("+used+"/"+act.cap+"). This adds one more; nobody else is moved.\n\nContinue?")){e.target.value="";return;}}}
+          else{if(!confirmIfFull(val,half,ne)){e.target.value="";return;}   // v208
             allocOverrides[ht][ne]=val;}
-          _keepPast(_past);
+          _keepPast(_past);_noteUndo(ne,(cur||"—")+" → "+(val==="__UNASSIGNED__"?"unassigned":val)+", "+halfLabel(half),_before);
           logAction("OVERRIDE",ne+" ("+ht.toUpperCase()+"): "+(prev||"—")+" → "+(val||"cleared"));
           setAllocOverrideReason(half,ne,"");   // v167: a new value needs its own reason
           saveAll();autoRealloc("Override saved ✓");
@@ -8999,7 +9092,7 @@ function renderAllocResults(el){
         // v132B: whether an activity is FULL depends only on the activity + half, not the
         // pupil. Was recomputed for every option of every row (~26k times per render).
         const _fullMap=_fullMapFor(ht);
-        regularActs.forEach(n=>{const full=!!_fullMap[n];const o=h("option",{value:n},n+(full?" (FULL)":""));if(full)o.style.color="#dc2626";sel.appendChild(o);});
+        regularActs.forEach(n=>{const f=_fullMap[n];const o=h("option",{value:n},n+(f?f.n+(f.full?" FULL":""):""));if(f&&f.full)o.style.color="#dc2626";sel.appendChild(o);});
         if(desigActs.length){const divO=document.createElement("option");divO.disabled=true;divO.textContent="────────────────";sel.appendChild(divO);desigActs.forEach(n=>{const o=h("option",{value:n},n);sel.appendChild(o);});}
       }
       sel.addEventListener("mousedown",_buildOpts);
@@ -9133,7 +9226,7 @@ function renderResultsByDate(el){
   dates.forEach((_,di)=>{
     allRows.forEach(r=>{
       const act=cachedAlloc(r.ne,di);
-      if(act){const k=act+"|"+di;countPerActBD[k]=(countPerActBD[k]||0)+1;}
+      if(act&&_countsOnDate(r.ne,di)){const k=act+"|"+di;countPerActBD[k]=(countPerActBD[k]||0)+1;}
     });
   });
   // Filter + sort
@@ -9369,6 +9462,7 @@ function renderResultsByDate(el){
           const pdParts=pdKey.split("|");
           const pdDi=parseInt(pdParts[0],10);
           const pdEmail=pdParts.slice(1).join("|");
+          const _before=_pupilState(r.ne);   // v209
           // Local update first (so UI stays snappy even on slow network)
           if(val==="CLEAR__"||!val){delete allocDateOverrides[pdKey];}
           else{allocDateOverrides[pdKey]=val;}
@@ -9376,6 +9470,7 @@ function renderResultsByDate(el){
           // v66: if this change clears the override, journal it so a failed
           // delete is retried rather than silently resurrected on refresh.
           if(val==="CLEAR__"||!val)_queueOvrDelete(pdKey);
+          _noteUndo(r.ne,(d.label||d.full)+": "+displayAct+" → "+(val==="CLEAR__"||!val?"own entry cleared":val==="__UNASSIGNED__"?"unassigned":val),_before);
           // v188: update this cell and the counts now, in place. Redrawing the page for one
           // change took ~5.6 s on a school laptop (73,000 elements), and it waited for the
           // network first.
@@ -9544,20 +9639,8 @@ function renderWaitingLists(el){
   }
   function wlSortTh(col,label){return buildWlColFilter(col,label);}
 
-  const capUsed2={};
-  formHalves.forEach(half=>{capUsed2[half.toLowerCase()]={};});
-  // v145: distinct pupils, as above — the waiting-list view must agree with the rest.
-  if(allocRes){
-    const _seenCap2={};
-    allocRes.filter(r=>r.alloc).forEach(r=>{
-      const ht=r.half.toLowerCase();const ne=normEmail(r.email);
-      if(!capUsed2[ht])return;
-      const k=ht+"|"+r.alloc+"|"+ne;
-      if(ne&&_seenCap2[k])return;
-      if(ne)_seenCap2[k]=true;
-      capUsed2[ht][r.alloc]=(capUsed2[ht][r.alloc]||0)+1;
-    });
-  }
+  const capUsed2={},_dayCounts=getCountPerActDate();   // v208: as Results & Overrides
+  formHalves.forEach(half=>{capUsed2[half.toLowerCase()]=busiestDayCounts(half,_dayCounts);});
   const card=h("div",{className:"card"});const rw2=h("div",{style:{maxHeight:"60vh",overflow:"auto"}});const t=h("table",null);
   const thead=h("thead",null);const hr2=h("tr",null);
   hr2.appendChild(buildWlColFilter("surname","Surname"));hr2.appendChild(buildWlColFilter("forename","Forename"));
@@ -9577,9 +9660,10 @@ function renderWaitingLists(el){
       onChange:e=>{const val=e.target.value;const ht=r.half.toLowerCase();const ne=normEmail(r.email);
         if(val==="CLEAR__"){clearHalfOverride(r.half,ne);const m2=document.querySelector(".main");if(m2){m2.innerHTML="";renderAlloc(m2);}return;}   // v167
         const prev=(allocOverrides[ht]||{})[ne]||"";
-        const _past=_pastPlan([r.half],[ne]);   // v206
+        if(val&&!confirmIfFull(val,r.half,ne)){e.target.value="";return;}   // v208
+        const _past=_pastPlan([r.half],[ne]),_before=_pupilState(ne);   // v206, v209
         if(!allocOverrides[ht])allocOverrides[ht]={};if(!val)delete allocOverrides[ht][ne];else allocOverrides[ht][ne]=val;
-        _keepPast(_past);
+        _keepPast(_past);_noteUndo(ne,(r.allocated||"—")+" → "+val+", "+halfLabel(r.half),_before);
         logAction("OVERRIDE",ne+" ("+ht.toUpperCase()+"): "+(prev||"—")+" → "+(val||"cleared"));
         setAllocOverrideReason(r.half,ne,"");   // v167: a new value needs its own reason
         saveAll();autoRealloc("Override saved ✓");
@@ -9588,7 +9672,7 @@ function renderWaitingLists(el){
     ovrSel.appendChild(h("option",{value:""},r.allocated));
     // v167: the only way to REMOVE an override (see clearHalfOverride)
     if(_halfOverrideKey(r.half,normEmail(r.email))!=null)ovrSel.appendChild(h("option",{value:"CLEAR__"},"← Clear override (place them from their choices)"));
-    actFor(r.half).forEach(n=>{if(n!==r.allocated){const act=findActByName_exact(n);const used=(capUsed2[r.half.toLowerCase()]||{})[n]||0;const cap=act?act.cap:0;const full=cap>0&&used>=cap;const o=h("option",{value:n},n+(full?" (FULL)":""));if(full)o.style.color="#dc2626";ovrSel.appendChild(o);}});
+    actFor(r.half).forEach(n=>{if(n!==r.allocated){const act=findActByName_exact(n);const used=(capUsed2[r.half.toLowerCase()]||{})[n]||0;const cap=act?act.cap:0;const full=cap>0&&used>=cap;const o=h("option",{value:n},n+(cap>0?" ("+used+"/"+cap+")":"")+(full?" FULL":""));if(full)o.style.color="#dc2626";ovrSel.appendChild(o);}});
     const emailTd=h("td",{style:{fontFamily:"var(--mono)",fontSize:"9px",color:"var(--accent)",cursor:"pointer",textDecoration:"underline dotted"},
       title:"Click to copy email",onClick:()=>navigator.clipboard.writeText(r.email).then(()=>toast("Email copied"))},r.email);
     tb.appendChild(h("tr",{style:{background:r.status==="UNMATCHED"?"var(--red-soft)":r.status==="SPECIAL"?"var(--purple-soft)":"transparent"}},
@@ -9713,7 +9797,7 @@ function allocCountsOnDates(diList){
   const emails=new Set(pupils.map(p=>normEmail(p.email)).filter(Boolean));
   (allocRes||[]).forEach(r=>{const e2=normEmail(r.email);if(e2)emails.add(e2);});
   emails.forEach(e2=>diList.forEach(di=>{const v=getEffectiveAllocOnDate(e2,di,engMap);
-    if(v){const k=di+"|"+v;counts[k]=(counts[k]||0)+1;}}));
+    if(v&&_countsOnDate(e2,di)){const k=di+"|"+v;counts[k]=(counts[k]||0)+1;}}));
   return counts;
 }
 // Pupils with nothing on an upcoming date of this term's half-terms, by year group, with
@@ -10386,10 +10470,11 @@ function clearHalfOverride(half,email){
   const ne=normEmail(email),ht=String(half||"").toLowerCase(),m=allocOverrides[ht];
   if(!m)return false;
   const keys=Object.keys(m).filter(k=>normEmail(k)===ne);if(!keys.length)return false;
-  const prev=m[keys[0]],_past=_pastPlan([half],[ne]);   // v206
+  const prev=m[keys[0]],_past=_pastPlan([half],[ne]),_before=_pupilState(ne);   // v206, v209
   keys.forEach(k=>{delete m[k];});
   _keepPast(_past);
   setAllocOverrideReason(half,ne,"");
+  _noteUndo(ne,halfLabel(half)+" override cleared (was "+(prev==="__UNASSIGNED__"?"unassigned":prev)+")",_before);
   logAction("OVERRIDE",ne+" ("+ht.toUpperCase()+"): "+prev+" → cleared (engine places them)");
   saveAll();autoRealloc("Override cleared ✓");
   return true;
@@ -14682,7 +14767,7 @@ function renderVenueCalendar(el){
   });
   tbl.appendChild(h("thead",null,hr));
   const tbody=h("tbody",null);
-  const allocByActHalf=getAllocByActHalf();
+  const countByActDate=getCountPerActDate();   // v208: that Saturday's pupils, not the half-term's
   usedVenueNames.forEach(venue=>{
     const vRec=getVenue(venue);
     const tr=h("tr",null);
@@ -14707,7 +14792,7 @@ function renderVenueCalendar(el){
       } else if(actsHere.length===1){
         const a=actsHere[0];
         const allS=[a.lead,...(a.staff||[])].filter(Boolean);
-        const allocHere=allocByActHalf[a.n+"|"+(dates[di]?dates[di].half:"")]||0;
+        const allocHere=countByActDate[a.n+"|"+di]||0;
         td.appendChild(h("div",{style:{color:gc(a.n),fontWeight:600,fontSize:"11px"}},a.n));
         td.appendChild(h("div",{style:{fontSize:"9px",color:"var(--text3)",marginTop:"1px"}},a.sess||"A+B"));
         if(allS.length)td.appendChild(h("div",{style:{fontSize:"9px",color:"var(--text2)",marginTop:"2px",fontFamily:"var(--mono)"}},allS.join(", ")));
