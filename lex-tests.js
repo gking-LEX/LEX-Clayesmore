@@ -1008,6 +1008,15 @@ var ENG_SRC = [
   grab("function _moveRunsOn(to,di){", "\r\n}", "_moveRunsOn"),
   grab("function pupilMovePlan(email,scope,to,ticks){", "\r\n}", "pupilMovePlan"),
   grab("function applyPupilMove(plan){", "\r\n}", "applyPupilMove"),
+  // v209: undo
+  grab("function _saveDateEntries(ne,want){", "\r\n}", "_saveDateEntries"),
+  grab("let _undoList=[];", ";", "_undoList"),
+  grab("function _pupilState(ne){", "\r\n}", "_pupilState"),
+  grab("const _undoSig=", ";\r\n", "_undoSig"),
+  grab("function _noteUndo(ne,what,before){", "\r\n}", "_noteUndo"),
+  grab("function _canUndo(u){", "\r\n", "_canUndo"),
+  grab("function undoChange(u){", "\r\n}", "undoChange"),
+  grab("function _undoName(ne){", "\r\n", "_undoName"),
   grab("function pupilMoveNotes(plan,counts){", "\r\n}", "pupilMoveNotes"),
   grab("function runAllocEngineV12(keep,dry){", "\r\n}\r\n", "runAllocEngineV12")
 ].join("\n");
@@ -1029,12 +1038,13 @@ var ENG = (w) => new Function("W", `
   // v206: "today" is before every date unless a test says otherwise; per-date writes are recorded.
   function _todayYmd(){return W.today||20000101;} function saveLocal(){} function updateSyncBadge(){}
   let _lastUserActivity=0,_autosnapDirty=false;const attendance=W.att||{},consentMap=W.consent||{},gone=[];
-  function _queueOvrDelete(k){gone.push(k);} function _confirmedOvrDelete(){return Promise.resolve(true);}
+  function _updateUndoBtn(){} function _queueOvrDelete(k){gone.push(k);} function _confirmedOvrDelete(){return Promise.resolve(true);}
   let _pendingOvrDel=W.pendingDel||{},syncStatus="",supaClient=W.online?{}:null;const _touchedOvrKeys=new Set(),sent=[];
   function _savePendingOvrDel(){} function dateOvrWriteMany(rows){sent.push(...rows);return Promise.resolve(rows.map(()=>true));}
   ${ENG_SRC}
   return {run(){runAllocEngineV12();return {res:allocRes,log:allocLog,wl:waitingList};},
     go(keep){runAllocEngineV12(keep);return {res:allocRes,log:allocLog,wl:waitingList,run:_allocLastRun};},
+    undo:undoChange,canUndo:_canUndo,state:_pupilState,note:_noteUndo,get undos(){return _undoList;},
     fresh(){_engMapCache=null;_allAllocEmailsCache=null;},busy:busiestDayCounts,perDay:getCountPerActDate,onDates:allocCountsOnDates,ifFull:confirmIfFull,asked,
     plan2:pupilMovePlan,apply:applyPupilMove,notes:pupilMoveNotes,gone,get pendingDel(){return _pendingOvrDel;},
     moves:allocReallocateMoves,summary:_allocRunSummary,plan:_pastPlan,pin:_keepPast,sent,get res(){return allocRes;},get ado(){return allocDateOverrides;},
@@ -4656,6 +4666,76 @@ function v208Tests() {
   t("real data: past Saturdays never show fewer than the roster's own", keys.every(k => ahead(k) || (P[k] || 0) >= (hand[k] || 0)));
 }
 
+function v209Tests() {
+  S("v209 — Undo: that pupil exactly as they were, and nobody else touched");
+  const D = [["09/01/2027", "Sp1"], ["16/01/2027", "Sp1"], ["23/01/2027", "Sp1"], ["06/02/2027", "Sp1"], ["27/02/2027", "Sp2"]].map(([full, half]) => ({ full, label: full, half }));
+  const e = x => x + "@example.test", ppl = ["ann", "bea", "cal"].map(x => ({ email: e(x), yg: "Year 10", forename: x }));
+  const A = () => [{ n: "Golf", cap: 1, di: [0, 1, 2, 4] }, { n: "Chess", cap: 5, di: [0, 1, 2, 3, 4] }, { n: "Art", cap: 5, di: [0, 1, 2] }, { n: "Service", cap: 9, di: [3] }];
+  const fd = (x, m, c) => ({ email: e(x), timestamp: "01/01/2027 10:0" + m + ":00", s1c1: c[0] || "", s1c2: c[1] || "", s1c3: "", s2c1: "", s2c2: "", s2c3: "" });
+  const W = o => { const w = ENG(Object.assign({ acts: A(), dates: D, pupils: ppl.slice(), ao: {}, ado: { ["3|" + e("ann")]: "Service" }, fd: [fd("ann", 1, ["Golf"]), fd("bea", 2, ["Golf", "Art"])] }, o)); w.go("all"); w.fresh(); return w; };
+  const week = (w, x) => [0, 1, 2, 3, 4].map(i => w.on(e(x), i) || "-").join(" "), core = (w, x) => { const s = w.state(e(x)); return JSON.stringify([s.ent, s.ovr, s.why, s.rows.map(r => [r.half, r.alloc, r.lvl, r.st, !!r.isOverride]).sort()]); };   // row order means nothing
+  const move = (w, x, sc, to, tk) => w.apply(w.plan2(e(x), sc, to, tk));
+
+  let w = W(), was = core(w, "ann"); move(w, "ann", { half: "Sp1" }, "Chess", { 3: true }); w.go("all");
+  t("a half-term move, the re-run after it, then undo: back exactly, one-off entry and engine place included", w.undos.length === 1 && /back as they were/.test(w.undo(w.undos[0])) && core(w, "ann") === was && w.undos.length === 0, core(w, "ann"));
+  w.go("all"); t("…and still after another run", core(w, "ann") === was && week(w, "ann") === "Golf Golf Golf Service -");
+  w = W(); was = core(w, "ann"); move(w, "ann", { half: "Sp1" }, "Chess"); w.undo(w.undos[0]); w.go("all");
+  t("undone before the re-run has happened: the same", core(w, "ann") === was);
+  w = W(); was = core(w, "ann"); move(w, "ann", { di: 1 }, "Chess"); w.undo(w.undos[0]);
+  t("one Saturday: its entry comes off, here and in the cloud", core(w, "ann") === was && w.gone.includes("1|" + e("ann")));
+  w = W({ online: true }); move(w, "ann", { di: 3 }, "Chess"); w.undo(w.undos[0]);
+  t("an entry that was replaced is written back to the cloud", w.on(e("ann"), 3) === "Service" && w.sent.length === 2 && w.sent[1].activity === "Service");
+
+  // Someone took the place in between.
+  w = W({ fd: [fd("ann", 1, ["Golf"])] }); move(w, "ann", { half: "Sp1" }, "Chess"); w.go("all");
+  w.ao.sp1[e("bea")] = "Golf"; w.go("all"); let msg = w.undo(w.undos[0]); w.go("all");
+  t("a place since given to someone else stays theirs, and the message says it is one over", week(w, "ann").startsWith("Golf Golf Golf") && week(w, "bea").startsWith("Golf Golf Golf") && /Golf now has 2 for 1 on 09\/01\/2027/.test(msg), msg);
+
+  // Changed again since.
+  w = W(); was = core(w, "ann"); move(w, "ann", { half: "Sp1" }, "Chess"); w.go("all"); move(w, "ann", { di: 1 }, "Art"); const first = w.undos[1], mid = core(w, "ann");
+  t("an earlier change cannot be undone over a later one", w.canUndo(first) === false && w.undo(first) === null && core(w, "ann") === mid);
+  w.undo(w.undos[0]); t("…but undoing the later one first makes it possible", w.canUndo(first) && !!w.undo(first) && core(w, "ann") === was);
+  w = W(); move(w, "ann", { half: "Sp1" }, "Chess"); w.ado["0|" + e("ann")] = "Art";
+  t("nor over a change that arrived from another device", w.undo(w.undos[0]) === null && w.on(e("ann"), 0) === "Art");
+  w = W(); move(w, "ann", { half: "Sp1" }, "Chess"); move(w, "bea", { di: 0 }, "Chess");
+  t("a change to a different pupil makes no difference", w.canUndo(w.undos[1]) === true);
+
+  // Reasons, clearing, capitals.
+  w = W({ ao: { sp1: { ["Ann@Example.test"]: "Art" } } }); w.setAllocOverrideReason("Sp1", e("ann"), "missed"); move(w, "ann", { half: "Sp1" }, "Chess"); w.undo(w.undos[0]);
+  t("an override that was replaced comes back with its reason", w.ao.sp1[e("ann")] === "Art" && Object.keys(w.ao.sp1).length === 1 && w.allocOverrideReason("Sp1", e("ann")) === "missed");
+  w = W({ ao: { sp1: { [e("ann")]: "Art" } } }); w.clearHalfOverride("Sp1", e("ann")); w.go("all"); const cl = w.undos.length;
+  w.undo(w.undos[0]); w.go("all"); t("clearing an override can be undone", cl === 1 && w.ao.sp1[e("ann")] === "Art" && week(w, "ann") === "Art Art Art Service -");
+
+  // Past Saturdays. Changed on 10 January, undone on the 17th.
+  t("a Saturday that has gone by since keeps what they did on it", later() === "Golf Chess Golf Service -", later());
+  function later() { const box = { acts: A(), dates: D, pupils: ppl.slice(), ao: {}, ado: { ["3|" + e("ann")]: "Service" }, fd: [fd("ann", 1, ["Golf"])], today: 20270110 }; const x = ENG(box); x.go("all"); x.fresh(); move(x, "ann", { half: "Sp1" }, "Chess"); x.go("all"); box.today = 20270117; x.undo(x.undos[0]); x.go("all"); return week(x, "ann"); }
+
+  const bx = { acts: A(), dates: D, pupils: ppl.slice(), ao: {}, ado: {}, fd: [fd("ann", 1, ["Golf"])], today: 20270110 }, pw = ENG(bx); pw.go("all"); pw.fresh();
+  move(pw, "ann", { di: 1 }, "Chess"); bx.today = 20270117; const pm = pw.undo(pw.undos[0]);
+  t("undoing a change to a Saturday now gone leaves the record of it, and says so", pw.on(e("ann"), 1) === "Chess" && /gone by stay as they are/.test(pm), pm);
+
+  w = W(); for (let i = 0; i < 12; i++) move(w, "ann", { di: 0 }, i % 2 ? "Golf" : "Chess");
+  t("the last ten are kept", w.undos.length === 10);
+  w = W(); w.note(e("ann"), "nothing", w.state(e("ann"))); t("a change that changed nothing is not listed", w.undos.length === 0);
+  w = W(); move(w, "ann", { half: "Sp1" }, "Chess"); t("the list says what changed", w.undos[0].what === "Golf → Chess, Sp1, 3 Saturdays", w.undos[0].what);
+  t("the log now says what each Saturday was before", w.actions.some(a => /was Golf/.test(a)));
+  t("every way of changing one pupil can be undone", (src.match(/_noteUndo\(/g) || []).length === 7, String((src.match(/_noteUndo\(/g) || []).length));
+
+  if (!BK) { skip++; console.log("  SKIP  no backup — real-data undo"); return; }
+  const c = x => JSON.parse(JSON.stringify(x)), nm = x => String(x || "").trim().toLowerCase();
+  const R = ENG({ acts: BK.acts, pupils: BK.pupils, dates: BK.dates, fd: c(BK.formData), ao: c(BK.allocOverrides), ado: c(BK.allocDateOverrides), res: c(BK.allocRes || []), today: 20261224 });
+  R.go("all"); R.fresh(); const all = BK.pupils.map(p => nm(p.email)).filter(Boolean), grid = () => all.map(x => BK.dates.map((_, i) => R.on(x, i) || "").join("~"));
+  const hv = BK.dates.some(d => d.half === "Sp1") ? "Sp1" : BK.dates[0].half, run = BK.acts.filter(a => a.di.some(i => BK.dates[i].half === hv)).map(a => a.n).concat("Out of school", "__UNASSIGNED__");
+  let tried = 0, bad = 0, others = 0; const g0 = grid();
+  all.filter((_, i) => i % 7 === 0).forEach((x, i) => { const st = R.state(x), sg = JSON.stringify([st.ent, st.ovr, st.why, st.rows.map(r => [r.half, r.alloc])]), p = R.plan2(x, { half: hv }, run[(i * 5) % run.length]); if (!p || !R.apply(p)) return; tried++;
+    if (p.method === "half") R.go("all"); if (!R.undo(R.undos[0])) bad++; if (p.method === "half") R.go("all");
+    const s2 = R.state(x); if (JSON.stringify([s2.ent, s2.ovr, s2.why, s2.rows.map(r => [r.half, r.alloc])]) !== sg) bad++; });
+  // A pupil with no place may have been given the one freed before the undo: they keep it, by design.
+  let gained = 0; grid().forEach((v, i) => { const a = g0[i].split("~"), b = v.split("~"); if (a.some((x, j) => x && x !== b[j])) others++; else if (v !== g0[i]) gained++; });
+  t("real data: change, re-run, undo, re-run leaves the pupil exactly as before", tried > 15 && bad === 0, tried + " tried, " + bad + " different");
+  t("real data: and nobody who had a place lost or changed it", others === 0 && gained <= 2, others + " changed, " + gained + " without a place given a freed one");
+}
+
 // ── summary ──────────────────────────────────────────────────────────────────
 (async () => {
   try { await p0Tests(); }
@@ -4722,6 +4802,8 @@ function v208Tests() {
   catch (e) { fail++; failures.push("v207 → the tests threw: " + e.message); console.log("  FAIL  the v207 tests threw — " + (e.stack || e)); }
   try { v208Tests(); }
   catch (e) { fail++; failures.push("v208 → the tests threw: " + e.message); console.log("  FAIL  the v208 tests threw — " + (e.stack || e)); }
+  try { v209Tests(); }
+  catch (e) { fail++; failures.push("v209 → the tests threw: " + e.message); console.log("  FAIL  the v209 tests threw — " + (e.stack || e)); }
   try { await v186Tests(); }
   catch (e) { fail++; failures.push("v186 → the tests threw: " + e.message); console.log("  FAIL  the v186 tests threw — " + (e.stack || e)); }
   try { await blockTests(); }
