@@ -13,7 +13,7 @@
 // banner on every screen. After a reload into a current copy the list is shown, not lost.
 (function(W){
   'use strict';
-  var V=198;                                    // = CURRENT_VERSION without the "v" (lex-tests checks)
+  var V=199;                                    // = CURRENT_VERSION without the "v" (lex-tests checks)
   var JKEY='lex12-blockedwrites',MAXJ=300;
   var AUDIT=/\/rest\/v1\/(lex_log|lex_signins)(\?|$)/;   // the database records the version, never refuses
   var NOISE=/-(presence|appversion|synctest)/;           // lex_data keys that are nobody's edits
@@ -380,13 +380,21 @@
   --border2:#d0cfc9;
   --text:#1a1916;
   --text2:#5c5a55;
-  --text3:#9c9a94;
+  /* v199: note text, amber, green and teal darkened to at least 4.5:1 on every background they
+     are used on (WCAG 2.2 AA). The old grey was 2.8:1 and amber on yellow 2.9:1. --teal was
+     used but never defined, so Spring 1 showed in black. */
+  --text3:#6b6963;
   --accent:#2563eb;
   --accent-soft:#dbeafe;
-  --green:#16a34a;
+  --green:#147a39;
   --green-soft:#dcfce7;
-  --amber:#d97706;
+  --amber:#a34a08;
   --amber-soft:#fef3c7;
+  --amber-soft2:#fde68a;
+  --teal:#0f766e;
+  --teal2:#115e59;
+  --teal-soft:#ccfbf1;
+  --teal-soft2:#99f6e4;
   --red:#dc2626;
   --red-soft:#fee2e2;
   --purple:#7c3aed;
@@ -411,13 +419,18 @@ body.theme-dark{
   --border2:#44444a;
   --text:#e8e6e1;
   --text2:#a8a59e;
-  --text3:#666460;
+  --text3:#9a978f;
   --accent:#4f8ef7;
   --accent-soft:#1a2d4a;
   --green:#22c55e;
   --green-soft:#0f2a1a;
   --amber:#f59e0b;
   --amber-soft:#2a1f0a;
+  --amber-soft2:#3a2a0a;
+  --teal:#2dd4bf;
+  --teal2:#2dd4bf;
+  --teal-soft:#0b2b29;
+  --teal-soft2:#103835;
   --red:#f87171;
   --red-soft:#2a1010;
   --purple:#a78bfa;
@@ -473,8 +486,10 @@ body.density-spacious .stats-row{gap:16px;margin-bottom:24px;}
 /* ── PREFERENCES PANEL ── */
 .pref-overlay{position:fixed;inset:0;z-index:900;background:rgba(0,0,0,.35);opacity:0;pointer-events:none;transition:opacity .2s;}
 .pref-overlay.open{opacity:1;pointer-events:all;}
-.pref-panel{position:fixed;top:0;right:0;bottom:0;width:300px;z-index:901;background:var(--surface);border-left:1px solid var(--border);box-shadow:var(--shadow-lg);transform:translateX(100%);transition:transform .25s cubic-bezier(.4,0,.2,1);overflow-y:auto;display:flex;flex-direction:column;}
-.pref-panel.open{transform:translateX(0);}
+.pref-panel{position:fixed;top:0;right:0;bottom:0;width:300px;z-index:901;background:var(--surface);border-left:1px solid var(--border);visibility:hidden;transform:translateX(100%);transition:transform .25s cubic-bezier(.4,0,.2,1),visibility 0s .25s;overflow-y:auto;display:flex;flex-direction:column;}
+/* v199: closed, the panel sat just off the right edge and its shadow showed down every screen;
+   its buttons could also still be reached with Tab. */
+.pref-panel.open{transform:translateX(0);visibility:visible;box-shadow:var(--shadow-lg);transition:transform .25s cubic-bezier(.4,0,.2,1);}
 .pref-panel-header{padding:16px 20px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;position:sticky;top:0;background:var(--surface);z-index:1;}
 .pref-section{padding:16px 20px;border-bottom:1px solid var(--border);}
 .pref-section-title{font-size:10px;font-weight:700;color:var(--text3);text-transform:uppercase;letter-spacing:.08em;margin-bottom:10px;}
@@ -581,8 +596,8 @@ label.field-label{font-size:11px;font-weight:500;color:var(--text2);display:bloc
 .btn{padding:6px 14px;border-radius:var(--radius-sm);border:none;cursor:pointer;font-size:12px;font-weight:600;font-family:var(--font);transition:all .15s;display:inline-flex;align-items:center;gap:6px;}
 .btn-primary{background:var(--accent);color:#fff;box-shadow:0 1px 2px rgba(37,99,235,.3);}
 .btn-primary:hover{background:#1d4ed8;box-shadow:0 2px 6px rgba(37,99,235,.4);}
-.btn-success{background:var(--green);color:#fff;}
-.btn-success:hover{background:#15803d;}
+.btn-success{background:#147a39;color:#fff;}   /* v199: fixed, as dark mode's --green is too pale for white text */
+.btn-success:hover{background:#0f6630;}
 .btn-danger{background:var(--red);color:#fff;}
 .btn-danger:hover{background:#b91c1c;}
 .btn-ghost{background:transparent;color:var(--text2);border:1px solid var(--border2);}
@@ -596,8 +611,7 @@ label.field-label{font-size:11px;font-weight:500;color:var(--text2);display:bloc
 .badge{display:inline-flex;align-items:center;padding:2px 8px;border-radius:20px;font-size:10px;font-weight:600;}
 .badge-blue{background:var(--accent-soft);color:var(--accent);}
 .badge-green{background:var(--green-soft);color:var(--green);}
-.badge-amber{background:#fef3c7;color:#d97706;}
-.badge-teal{background:#ccfbf1;color:#0d9488;}
+.badge-teal{background:var(--teal-soft);color:var(--teal);}
 .badge-amber{background:var(--amber-soft);color:var(--amber);}
 .badge-red{background:var(--red-soft);color:var(--red);}
 .badge-purple{background:var(--purple-soft);color:var(--purple);}
@@ -674,6 +688,21 @@ label.field-label{font-size:11px;font-weight:500;color:var(--text2);display:bloc
   .topbar-right .term-badge{display:none;}
   .main{padding:8px;}
   .page-header h2{font-size:16px;}
+}
+
+/* v199: portal headers on a phone. The title wrapped over six lines, the Sign out button (v191)
+   ran off a pupil's screen, and three of the seven staff tabs were out of sight. Now one row, with
+   the "Up to date" note beneath it, and every tab on show over two rows. !important because the
+   headers are styled inline. */
+@media(max-width:600px){
+  .portal-hdr{flex-wrap:wrap;padding:8px 12px !important;gap:4px 8px !important;}
+  .portal-hdr .logo-img{height:24px !important;}
+  .portal-title{margin-right:auto;white-space:nowrap;}
+  .portal-wide{display:none;}
+  .portal-hdr button{min-height:32px;margin-right:0 !important;}
+  .portal-hdr::after{content:"";flex-basis:100%;order:8;}
+  .portal-hdr #staff-freshness,.portal-hdr .portal-fresh{order:9;margin-left:0 !important;}
+  .portal-tabs{flex-wrap:wrap;overflow-x:visible !important;}
 }
 
 /* Sync pulse */
@@ -991,7 +1020,7 @@ function toast(msg,type="ok"){
   const t=document.getElementById("toast");
   const d=document.createElement("div");
   d.className="toast-msg";
-  d.style.background=type==="ok"?"#16a34a":type==="err"?"#dc2626":"#1a1916";
+  d.style.background=type==="ok"?"#147a39":type==="err"?"#dc2626":"#1a1916";
   d.textContent=msg;
   t.appendChild(d);
   requestAnimationFrame(()=>{d.classList.add("show");});
@@ -1164,7 +1193,7 @@ function buildExcelFilterPopup(opts){
 //   SYSTEM_YEAR_LABEL = "2026-27"
 //   PLANNING_YEAR_MODE = true  (shows yellow "Planning Year — not yet active" banner)
 //   LS_PREFIX = "lex12-"
-const CURRENT_VERSION = 'v198';
+const CURRENT_VERSION = 'v199';
 const DEBUG=false; // v121: gate verbose logs; console.error/warn stay live
 function dlog(){ if(DEBUG){ try{ console.log.apply(console,arguments); }catch(_){} } }
 // ── Admin allow-list (v109) ───────────────────────────────
@@ -1758,11 +1787,11 @@ function halfLabelShort(half){
   return m[half]||half||"";
 }
 function halfColor(half){
-  const m={A1:"var(--amber)",A2:"#d97706",Sp1:"var(--teal)",Sp2:"#0d9488",S1:"var(--accent)",S2:"var(--green)","LEX Week":"var(--purple)"};
+  const m={A1:"var(--amber)",A2:"var(--amber)",Sp1:"var(--teal)",Sp2:"var(--teal2)",S1:"var(--accent)",S2:"var(--green)","LEX Week":"var(--purple)"};
   return m[half]||"var(--text3)";
 }
 function halfColorSoft(half){
-  const m={A1:"#fef3c7",A2:"#fde68a",Sp1:"#ccfbf1",Sp2:"#99f6e4",S1:"var(--accent-soft)",S2:"var(--green-soft)","LEX Week":"var(--purple-soft)"};
+  const m={A1:"var(--amber-soft)",A2:"var(--amber-soft2)",Sp1:"var(--teal-soft)",Sp2:"var(--teal-soft2)",S1:"var(--accent-soft)",S2:"var(--green-soft)","LEX Week":"var(--purple-soft)"};
   return m[half]||"var(--surface2)";
 }
 // Badge class for half labels
@@ -6141,7 +6170,7 @@ function _ovComposeValue(text,f){
 // The new window has none of LEX's stylesheet, so the theme colours the cells refer to are defined
 // again here. They are the light-theme values on purpose: a dark-mode admin still gets a white page.
 const OV_PRINT_VARS={"--surface2":"#f8f7f4","--border":"#e0deda","--border2":"#d0cfc9","--text":"#1a1916",
-  "--text2":"#5c5a55","--text3":"#9c9a94","--accent":"#2563eb","--purple":"#7c3aed"};
+  "--text2":"#5c5a55","--text3":"#6b6963","--accent":"#2563eb","--purple":"#7c3aed"};
 function overviewPrintDoc(tableHtml,title,printedAt){
   const esc=x=>String(x==null?"":x).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
   const vars=Object.keys(OV_PRINT_VARS).map(k=>k+":"+OV_PRINT_VARS[k]+";").join("");
@@ -15980,21 +16009,21 @@ function renderPublicTimetable(){
   const app=document.getElementById("app");app.innerHTML="";
 
   // Header
-  const hdr=h("div",{style:{background:"var(--surface)",borderBottom:"1px solid var(--border)",padding:"12px 20px",display:"flex",alignItems:"center",gap:"12px",position:"sticky",top:0,zIndex:50}},
+  const hdr=h("div",{className:"portal-hdr",style:{background:"var(--surface)",borderBottom:"1px solid var(--border)",padding:"12px 20px",display:"flex",alignItems:"center",gap:"12px",position:"sticky",top:0,zIndex:50}},
     h("img",{src:LEX_LOGO_DATA_URI,className:"logo-img",alt:"LEX",style:{height:"30px",width:"auto",flexShrink:0}}),
-    h("div",null,
+    h("div",{className:"portal-title"},
       h("div",{style:{fontWeight:700,fontSize:"15px"}},"LEX — "+termLabel()),
-      h("div",{style:{fontSize:"11px",color:"var(--text3)"}},"Clayesmore Saturday Enrichment Programme · "+CURRENT_VERSION)
+      h("div",{className:"portal-wide",style:{fontSize:"11px",color:"var(--text3)"}},"Clayesmore Saturday Enrichment Programme · "+CURRENT_VERSION)
     ),
-    lastSyncTime?h("div",{style:{marginLeft:"auto",fontSize:"10px",color:"var(--text3)"}},"Updated: "+lastSyncTime.toLocaleString("en-GB",{day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit"})):null,
-    window.__LEX_USER__?h("span",{style:{fontSize:"10px",color:"var(--text3)",whiteSpace:"nowrap",marginLeft:lastSyncTime?"0":"auto"},title:window.__LEX_USER__.email},_lexUserAcro()||window.__LEX_USER__.email):null,
+    lastSyncTime?h("div",{className:"portal-fresh",style:{marginLeft:"auto",fontSize:"10px",color:"var(--text3)"}},"Updated: "+lastSyncTime.toLocaleString("en-GB",{day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit"})):null,
+    window.__LEX_USER__?h("span",{className:"portal-wide",style:{fontSize:"10px",color:"var(--text3)",whiteSpace:"nowrap",marginLeft:lastSyncTime?"0":"auto"},title:window.__LEX_USER__.email},_lexUserAcro()||window.__LEX_USER__.email):null,
     _signOutBtn()   // v191
   );
   app.appendChild(hdr);
 
   // Tab bar
   if(!window._pubTab)window._pubTab="mine";
-  const tabBar=h("div",{style:{background:"var(--surface)",borderBottom:"1px solid var(--border)",display:"flex",gap:"0",overflowX:"auto"}});
+  const tabBar=h("div",{className:"portal-tabs",style:{background:"var(--surface)",borderBottom:"1px solid var(--border)",display:"flex",gap:"0",overflowX:"auto"}});
   const tabContent=h("div",{style:{padding:"16px 20px",maxWidth:"1100px",margin:"0 auto"}});
   app.appendChild(h("div",null,tabBar,tabContent));
 
@@ -17663,13 +17692,13 @@ function renderPupilView(){
   const pupil=admin?(window._lexPupilPreview?_lexFindPupilByEmail(window._lexPupilPreview):null)
                    :_lexFindPupilByEmail(_lexSignedInEmail());
   const who=window.__LEX_USER__;
-  app.appendChild(h("div",{style:{background:"var(--surface)",borderBottom:"1px solid var(--border)",padding:"12px 16px",display:"flex",alignItems:"center",gap:"10px",position:"sticky",top:0,zIndex:50}},
+  app.appendChild(h("div",{className:"portal-hdr",style:{background:"var(--surface)",borderBottom:"1px solid var(--border)",padding:"12px 16px",display:"flex",alignItems:"center",gap:"10px",position:"sticky",top:0,zIndex:50}},
     h("img",{src:LEX_LOGO_DATA_URI,className:"logo-img",alt:"LEX",style:{height:"30px",width:"auto",flexShrink:0}}),
-    h("div",null,h("div",{style:{fontWeight:700,fontSize:"14px"}},"My LEX"),h("div",{style:{fontSize:"10px",color:"var(--text3)"}},"Clayesmore "+termLabel()+" · "+CURRENT_VERSION)),
+    h("div",{className:"portal-title"},h("div",{style:{fontWeight:700,fontSize:"14px"}},"My LEX"),h("div",{style:{fontSize:"10px",color:"var(--text3)"}},h("span",{className:"portal-wide"},"Clayesmore "),termLabel()+" · "+CURRENT_VERSION)),
     h("span",{id:"staff-freshness",style:{fontSize:"10px",fontWeight:600,padding:"2px 7px",borderRadius:"10px",whiteSpace:"nowrap",marginLeft:"auto"}}),
     admin?h("a",{href:"#staff",style:{fontSize:"11px",color:"var(--text3)",textDecoration:"none",padding:"4px 8px",border:"1px solid var(--border)",borderRadius:"4px",whiteSpace:"nowrap"}},"Staff view ↗"):null,
     admin?h("a",{href:"#",style:{fontSize:"11px",color:"var(--text3)",textDecoration:"none",padding:"4px 8px",border:"1px solid var(--border)",borderRadius:"4px"}},"Admin ↗"):null,
-    who?h("span",{style:{fontSize:"10px",color:"var(--text3)",whiteSpace:"nowrap"},title:who.email},who.email):null,
+    who?h("span",{className:"portal-wide",style:{fontSize:"10px",color:"var(--text3)",whiteSpace:"nowrap"},title:who.email},who.email):null,
     _signOutBtn()   // v191
   ));
   const wrap=h("div",{style:{padding:"16px",maxWidth:"640px",margin:"0 auto"}});
@@ -17756,9 +17785,9 @@ function renderStaffView(){
   if(_portalMode==="pupil"){renderPupilView();return;}
   if(_portalMode==="pending"){renderPortalPending();return;}
   const app=document.getElementById("app");app.innerHTML="";
-  app.appendChild(h("div",{style:{background:"var(--surface)",borderBottom:"1px solid var(--border)",padding:"12px 16px",display:"flex",alignItems:"center",gap:"10px",position:"sticky",top:0,zIndex:50}},
+  app.appendChild(h("div",{className:"portal-hdr",style:{background:"var(--surface)",borderBottom:"1px solid var(--border)",padding:"12px 16px",display:"flex",alignItems:"center",gap:"10px",position:"sticky",top:0,zIndex:50}},
     h("img",{src:LEX_LOGO_DATA_URI,className:"logo-img",alt:"LEX",style:{height:"30px",width:"auto",flexShrink:0}}),
-    h("div",null,h("div",{style:{fontWeight:700,fontSize:"14px"}},"LEX Staff Portal"),h("div",{style:{fontSize:"10px",color:"var(--text3)"}},"Clayesmore "+termLabel()+" · "+CURRENT_VERSION)),
+    h("div",{className:"portal-title"},h("div",{style:{fontWeight:700,fontSize:"14px"}},"LEX Staff Portal"),h("div",{style:{fontSize:"10px",color:"var(--text3)"}},h("span",{className:"portal-wide"},"Clayesmore "),termLabel()+" · "+CURRENT_VERSION)),
     // v156: tell the viewer whether what they are looking at came from the server or from
     // this device's last visit. The staff/pupil view renders from localStorage first and
     // only corrects itself when the background sync lands — so an allocation changed by an
@@ -17778,13 +17807,13 @@ function renderStaffView(){
     },"💾 Save now"),
     (isAdminUser()?h("a",{href:"#pupil",style:{fontSize:"11px",color:"var(--text3)",textDecoration:"none",padding:"4px 8px",border:"1px solid var(--border)",borderRadius:"4px",marginRight:"4px",whiteSpace:"nowrap"}},"Pupil view ↗"):null), // v158
     (isAdminUser()?h("a",{href:"#",style:{fontSize:"11px",color:"var(--text3)",textDecoration:"none",padding:"4px 8px",border:"1px solid var(--border)",borderRadius:"4px"}},"Admin ↗"):null), // v109: only admins see the route back to the editable app
-    window.__LEX_USER__?h("span",{style:{fontSize:"10px",color:"var(--text3)",whiteSpace:"nowrap"},title:window.__LEX_USER__.email},_lexUserAcro()||window.__LEX_USER__.email):null,
+    window.__LEX_USER__?h("span",{className:"portal-wide",style:{fontSize:"10px",color:"var(--text3)",whiteSpace:"nowrap"},title:window.__LEX_USER__.email},_lexUserAcro()||window.__LEX_USER__.email):null,
     _signOutBtn()   // v191
   ));
 
   // Tab bar
   if(!window._staffViewTab)window._staffViewTab="schedule";
-  const tabBar=h("div",{style:{background:"var(--surface)",borderBottom:"1px solid var(--border)",display:"flex",gap:"0",overflowX:"auto"}});
+  const tabBar=h("div",{className:"portal-tabs",style:{background:"var(--surface)",borderBottom:"1px solid var(--border)",display:"flex",gap:"0",overflowX:"auto"}});
   const tabContent=h("div",{style:{padding:"16px",maxWidth:"900px",margin:"0 auto"}});
   const app2=document.getElementById("app");
 

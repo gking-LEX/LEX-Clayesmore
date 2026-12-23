@@ -4208,6 +4208,27 @@ function v198Tests() {
   t("My Schedule opens as the person signed in", has('if(me)buildSchedule("");') && has("const found=own?staff.filter(s=>s.c===me):staff.filter("));
 }
 
+function v199Tests() {
+  S("v199 — readable text colours; portal headers fit a phone; no stray shadow");
+  // Contrast worked out from the shipped colours, not from a list of approved ones.
+  const vars = css => { const o = {}; css.replace(/--([\w-]+):\s*(#[0-9a-f]{6})/gi, (m, k, v) => { o[k] = v; }); return o; };
+  const light = vars(grab(":root{\r\n  --bg:", "\r\n}", "light colours")), dark = Object.assign({}, light, vars(grab("body.theme-dark{", "\r\n}", "dark colours")));
+  const lum = h => { const c = [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255).map(x => x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4)); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
+  const cr = (a, b) => { const p = [lum(a), lum(b)].sort((x, y) => y - x); return (p[0] + 0.05) / (p[1] + 0.05); };
+  const low = T => { const out = []; const chk = (fg, bgs) => bgs.forEach(bg => { const r = T[fg] && T[bg] ? cr(T[fg], T[bg]) : 0; if (r < 4.5) out.push(fg + " on " + bg + " " + r.toFixed(2)); });
+    const base = ["surface", "surface2", "surface3", "bg"];
+    chk("text2", base); chk("text3", base); chk("green", base.concat("green-soft")); chk("amber", base.concat("amber-soft", "amber-soft2")); chk("teal", base.concat("teal-soft")); chk("teal2", ["surface", "surface2", "teal-soft2"]); return out; };
+  t("light theme: notes, green, amber and teal are at least 4.5:1 on every background they use", low(light).length === 0, low(light).join("; "));
+  t("dark theme too", low(dark).length === 0, low(dark).join("; "));
+  const btn = /\.btn-success\{background:(#[0-9a-f]{6});color:#fff;\}/.exec(src);
+  t("white on the green buttons is readable, in both themes", btn && cr("#ffffff", btn[1]) >= 4.5);
+  t("every colour name used is defined (teal never was)", [...new Set([...src.matchAll(/var\(--(teal2?|amber|green|text3|amber-soft2|teal-soft2?)\)/g)].map(m => m[1]))].every(k => light[k]));
+  t("the closed settings panel casts no shadow and can't be tabbed into", /\.pref-panel\{[^}]*visibility:hidden/.test(src) && !/\.pref-panel\{[^}]*box-shadow/.test(src) && /\.pref-panel\.open\{[^}]*visibility:visible;box-shadow/.test(src));
+  t("all three portal headers, and both tab bars, use the phone layout", src.split('className:"portal-hdr"').length - 1 === 3 && src.split('className:"portal-tabs"').length - 1 === 2 && src.split('className:"portal-title"').length - 1 === 3);
+  const m = grab("@media(max-width:600px){\r\n  .portal-hdr{", "\r\n}", "phone header styles");
+  t("on a phone: one-line title, no email crowding out Sign out, every tab showing", /\.portal-title\{[^}]*white-space:nowrap/.test(m) && /\.portal-wide\{display:none;\}/.test(m) && /\.portal-tabs\{flex-wrap:wrap/.test(m));
+}
+
 // ── summary ──────────────────────────────────────────────────────────────────
 (async () => {
   try { await p0Tests(); }
@@ -4256,6 +4277,8 @@ function v198Tests() {
   catch (e) { fail++; failures.push("v197 → the tests threw: " + e.message); console.log("  FAIL  the v197 tests threw — " + (e.stack || e)); }
   try { v198Tests(); }
   catch (e) { fail++; failures.push("v198 → the tests threw: " + e.message); console.log("  FAIL  the v198 tests threw — " + (e.stack || e)); }
+  try { v199Tests(); }
+  catch (e) { fail++; failures.push("v199 → the tests threw: " + e.message); console.log("  FAIL  the v199 tests threw — " + (e.stack || e)); }
   try { await v186Tests(); }
   catch (e) { fail++; failures.push("v186 → the tests threw: " + e.message); console.log("  FAIL  the v186 tests threw — " + (e.stack || e)); }
   try { await blockTests(); }
