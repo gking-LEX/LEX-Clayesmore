@@ -4273,6 +4273,43 @@ function v200Tests() {
   t("the top-bar count is Pre-Flight's own count, and opens it", has("const _up=upcomingDis().map(di=>satIssues(di));") && has('onClick:()=>{currentTab="checks";render();}},issues+" issue"'));
 }
 
+function v201Tests() {
+  S("v201 — one-tap register marking, on trial; All Present keeps marks already made");
+  // The real controls over a fake page. Invented names.
+  const h = (tag, a, ...ch) => { const n = { tag, attrs: a || {}, className: (a || {}).className || "", children: ch.flat(Infinity).filter(x => x != null && x !== false), value: "", appendChild(c) { this.children.push(c); }, setAttribute(k, v) { this.attrs[k] = v; } }; return n; };
+  const store = {}, LS = { getItem: k => k in store ? store[k] : null, setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
+  const F = ls => new Function("h", "localStorage", grab("const ATT_CODES=[", "\r\n];", "ATT_CODES") + "\n" + grab("function regOneTap(){", "\r\n", "regOneTap") + "\n" + grab("function setRegOneTap(on){", "\r\n", "setRegOneTap") + "\n" +
+    grab("function mkOneTap(who,onMark){", "\r\n}", "mkOneTap") + "\n" + grab("function attLabel(v){", "\r\n", "attLabel") + "\nreturn {mkOneTap,regOneTap,setRegOneTap,ATT_CODES};")(h, ls);
+  const M = F(LS);
+  t("off until a device switches it on, and off again", M.regOneTap() === false && (M.setRegOneTap(true), M.regOneTap()) === true && (M.setRegOneTap(false), M.regOneTap()) === false);
+  t("…and off, not broken, where the browser blocks storage", (() => { const B = F({ getItem() { throw 1; }, setItem() { throw 1; }, removeItem() { throw 1; } }); B.setRegOneTap(true); return B.regOneTap() === false; })());
+  const got = []; const c = M.mkOneTap("Ann One, P1", v => { got.push(v); c.paint(v); });
+  const [yes, no, more] = c.el.children; c.paint("");
+  const state = () => [yes.className, no.className, more.value, more.className].join("|");
+  t("unmarked: nothing pressed", state() === "||…|" && yes.attrs["aria-pressed"] === "false");
+  yes.attrs.onClick(); t("one tap marks present", got.join() === "present" && state() === "on-p||…|" && yes.attrs["aria-pressed"] === "true");
+  yes.attrs.onClick(); t("a second tap on the same mark does nothing: it can't be cleared by accident", got.length === 1 && state() === "on-p||…|");
+  no.attrs.onClick(); t("one tap changes it to absent", got[1] === "absent" && state() === "|on-a|…|");
+  const pick = v => { more.value = v; more.attrs.onChange({ target: more }); };
+  pick("authorised"); t("the other marks are in the list, and show there", got[2] === "authorised" && state() === "||authorised|on-o");
+  pick("…"); t("choosing “…” changes nothing", got.length === 3 && more.value === "authorised");
+  pick(""); t("Clear mark clears it", got[3] === "" && state() === "||…|");
+  t("every mark LEX has can be given", M.ATT_CODES.every(x => ["present", "absent"].includes(x.v) || more.children.some(o => o.attrs.value === x.v)));
+  t("each control says which pupil, session and mark it is for", yes.attrs["aria-label"] === "Present, Ann One, P1" && no.attrs["aria-label"] === "Absent, Ann One, P1" && /Ann One, P1/.test(more.attrs["aria-label"]));
+
+  // All Present, as shipped.
+  const all = (marks, sess) => { const set = [], toasts = []; const pupilsForList = Object.keys(marks).map(k => ({ attKey: k }));
+    new Function("pupilsForList", "getAtt", "setAtt", "toast", "updateRosterView", "actName", grab("function markAllSession(sess){", "\r\n      }\r\n", "markAllSession") + `\nmarkAllSession("${sess}");`)(pupilsForList, k => marks[k], (k, s, v) => set.push(k + ":" + s + ":" + v), m => toasts.push(m), () => {}, "Alpha"); return { set, toast: toasts.join() }; };
+  let r = all({ p1: { a: "", b: "" }, p2: { a: "ill", b: "" }, p3: { a: "", b: "absent" }, p4: { a: "authorised", b: "" } }, "a");
+  t("THE RISK: All Present leaves marks already made and fills the rest", r.set.join() === "p1:a:present,p3:a:present", r.set.join());
+  t("…and says so", /2 marked present · 2 already marked, left as they were/.test(r.toast), r.toast);
+  r = all({ p1: { a: "", b: "" }, p3: { a: "", b: "absent" } }, "b");
+  t("…judging each session by its own marks", r.set.join() === "p1:b:present");
+  r = all({ p1: { a: "present", b: "" } }, "a"); t("…with nobody left, it marks nobody", r.set.length === 0 && /already has a mark/.test(r.toast));
+  t("a one-tap mark saves through the same per-row path, and is logged", /const c=mkOneTap\(p\.name\+", "\+lbl,v=>\{\r\n\s+setAtt\(p\.attKey,sess,v,actName\);\r\n\s+logAction\("ATTENDANCE"/.test(src));
+  t("the dropdown register is still there for everyone else", has('if(showA2)tr3.appendChild(h("td",null,mkStaffAttSel(p,"a",p.attA)));') && has('"Use the dropdowns instead":"Try one-tap marking"'));
+}
+
 // ── summary ──────────────────────────────────────────────────────────────────
 (async () => {
   try { await p0Tests(); }
@@ -4325,6 +4362,8 @@ function v200Tests() {
   catch (e) { fail++; failures.push("v199 → the tests threw: " + e.message); console.log("  FAIL  the v199 tests threw — " + (e.stack || e)); }
   try { v200Tests(); }
   catch (e) { fail++; failures.push("v200 → the tests threw: " + e.message); console.log("  FAIL  the v200 tests threw — " + (e.stack || e)); }
+  try { v201Tests(); }
+  catch (e) { fail++; failures.push("v201 → the tests threw: " + e.message); console.log("  FAIL  the v201 tests threw — " + (e.stack || e)); }
   try { await v186Tests(); }
   catch (e) { fail++; failures.push("v186 → the tests threw: " + e.message); console.log("  FAIL  the v186 tests threw — " + (e.stack || e)); }
   try { await blockTests(); }

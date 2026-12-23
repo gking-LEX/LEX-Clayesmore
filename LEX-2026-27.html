@@ -13,7 +13,7 @@
 // banner on every screen. After a reload into a current copy the list is shown, not lost.
 (function(W){
   'use strict';
-  var V=200;                                    // = CURRENT_VERSION without the "v" (lex-tests checks)
+  var V=201;                                    // = CURRENT_VERSION without the "v" (lex-tests checks)
   var JKEY='lex12-blockedwrites',MAXJ=300;
   var AUDIT=/\/rest\/v1\/(lex_log|lex_signins)(\?|$)/;   // the database records the version, never refuses
   var NOISE=/-(presence|appversion|synctest)/;           // lex_data keys that are nobody's edits
@@ -690,6 +690,30 @@ label.field-label{font-size:11px;font-weight:500;color:var(--text2);display:bloc
   .page-header h2{font-size:16px;}
 }
 
+/* v201: one-tap register marking */
+.reg-tap{display:inline-flex;gap:4px;vertical-align:middle;}
+.reg-tap button{width:40px;height:36px;padding:0;border:1px solid var(--border2);border-radius:6px;background:var(--surface);color:var(--text2);font:700 16px/1 var(--font);cursor:pointer;}
+.reg-tap button.on-p{background:#147a39;border-color:#147a39;color:#fff;}
+.reg-tap button.on-a{background:#b91c1c;border-color:#b91c1c;color:#fff;}
+.reg-tap button:focus-visible,.reg-tap select:focus-visible{outline:3px solid var(--accent);outline-offset:1px;}
+.reg-table .reg-tap select{width:56px;height:36px;padding:2px 4px;font-size:12px;}
+.reg-table .reg-tap select.on-o{background:var(--amber-soft);color:var(--amber);font-weight:700;}
+.reg-lbl,.reg-yr2{display:none;}
+@media(max-width:600px){
+  .reg-table.tap .reg-num,.reg-table.tap .reg-yr{display:none;}
+  .reg-table.tap .reg-yr2{display:inline;font-weight:400;color:var(--text2);}
+  .reg-table.tap .reg-name{white-space:normal;font-size:14px;}
+  .reg-tap button{height:40px;}
+  .reg-table .reg-tap select{width:46px;height:40px;}
+  .reg-table.tap.two thead{display:none;}
+  .reg-table.tap.two tr{display:grid;grid-template-columns:1fr 1fr;border-bottom:1px solid var(--border);padding:6px 4px;}
+  .reg-table.tap.two td{border:0;background:none;}
+  .reg-table.tap.two .reg-name{grid-column:1/-1;padding-bottom:2px;}
+  .reg-table.tap.two .reg-lbl{display:inline-block;width:18px;font-size:11px;font-weight:700;color:var(--text2);}
+  .reg-table.tap .reg-mark{white-space:nowrap;text-align:right;}
+  .reg-table.tap.two .reg-mark{text-align:left;}
+}
+
 /* v199: portal headers on a phone. The title wrapped over six lines, the Sign out button (v191)
    ran off a pupil's screen, and three of the seven staff tabs were out of sight. Now one row, with
    the "Up to date" note beneath it, and every tab on show over two rows. !important because the
@@ -1193,7 +1217,7 @@ function buildExcelFilterPopup(opts){
 //   SYSTEM_YEAR_LABEL = "2026-27"
 //   PLANNING_YEAR_MODE = true  (shows yellow "Planning Year — not yet active" banner)
 //   LS_PREFIX = "lex12-"
-const CURRENT_VERSION = 'v200';
+const CURRENT_VERSION = 'v201';
 const DEBUG=false; // v121: gate verbose logs; console.error/warn stay live
 function dlog(){ if(DEBUG){ try{ console.log.apply(console,arguments); }catch(_){} } }
 // ── Admin allow-list (v109) ───────────────────────────────
@@ -5780,6 +5804,31 @@ const ATT_CODES=[
   {v:"school_event",label:"School Event",short:"Sch",billable:false},
   {v:"supported_study",label:"Supported Study",short:"SS",billable:false}, // v124: present in school, not in a LEX Think subject session
 ];
+// v201: one-tap marking on the Staff Portal's register, on trial: off unless this device has
+// switched it on from a register. ✓ and ✗ are one tap each; the other marks are in a short list.
+// The dropdown took two taps in a small box for every pupil. Marks save exactly as before (setAtt).
+// If the trial goes well, make it the default and delete the dropdown (mkStaffAttSel).
+function regOneTap(){try{return localStorage.getItem("lex12-onetap")==="1";}catch(_){return false;}}
+function setRegOneTap(on){try{on?localStorage.setItem("lex12-onetap","1"):localStorage.removeItem("lex12-onetap");}catch(_){}}
+// The controls for one pupil and session. paint(v) shows the mark v; onMark(v) is told what was
+// chosen. Tapping the mark already showing does nothing, so a double tap can't clear it.
+function mkOneTap(who,onMark){
+  const cur={v:""},go=v=>{if(v!==cur.v)onMark(v);};
+  const btn=(v,sign)=>h("button",{type:"button","aria-label":attLabel(v).replace(" ✓","")+", "+who,onClick:()=>go(v)},sign);
+  const yes=btn("present","✓"),no=btn("absent","✗");
+  const more=h("select",{"aria-label":"Other mark, "+who,onChange:e=>{const v=e.target.value;if(v==="…"){paint(cur.v);return;}go(v);}});
+  more.appendChild(h("option",{value:"…"},"…"));
+  ATT_CODES.forEach(c=>{if(c.v&&c.v!=="present"&&c.v!=="absent")more.appendChild(h("option",{value:c.v},c.short+" · "+c.label));});
+  more.appendChild(h("option",{value:""},"Clear mark"));
+  const el=h("div",{className:"reg-tap"},yes,no,more);
+  function paint(v){
+    cur.v=v||"";const other=cur.v&&cur.v!=="present"&&cur.v!=="absent";
+    yes.className=cur.v==="present"?"on-p":"";no.className=cur.v==="absent"?"on-a":"";
+    yes.setAttribute("aria-pressed",String(cur.v==="present"));no.setAttribute("aria-pressed",String(cur.v==="absent"));
+    more.value=other?cur.v:"…";more.className=other?"on-o":"";
+  }
+  return {el,paint};
+}
 function attLabel(v){const c=ATT_CODES.find(a=>a.v===v);return c?c.label:v||"—";}
 function attShort(v){const c=ATT_CODES.find(a=>a.v===v);return c?c.short:v||"—";}
 function attBillable(v){const c=ATT_CODES.find(a=>a.v===v);return c?c.billable:true;}
@@ -18243,7 +18292,11 @@ const ctrlRow=h("div",{className:"flex mb-12",style:{gap:"8px",flexWrap:"wrap"}}
       // v52: routes through setAtt for per-row writes — no clobber risk under concurrent staff load.
       const allBtnRow=h("div",{style:{marginTop:"8px",display:"flex",gap:"6px",flexWrap:"wrap"}});
       function markAllSession(sess){
-        pupilsForList.forEach(p=>{
+        // v201: only pupils with no mark yet. It used to mark everyone, so tapping it after the
+        // exceptions (or after an absence authorised in advance) wiped them.
+        const todo=pupilsForList.filter(p=>!getAtt(p.attKey)[sess]),kept=pupilsForList.length-todo.length;
+        toast(todo.length?todo.length+" marked present"+(kept?" · "+kept+" already marked, left as they were":""):"Everyone already has a mark");
+        todo.forEach(p=>{
           // setAtt extracts di/act/email from the key and upserts the row.
           // For component mode, p.attKey already encodes the compound (parent) activity name,
           // and we pass actName so offsite auto-copy uses the right activity for the lookup.
@@ -18258,17 +18311,20 @@ const ctrlRow=h("div",{className:"flex mb-12",style:{gap:"8px",flexWrap:"wrap"}}
         if(showA2)allBtnRow.appendChild(h("button",{className:"btn btn-success btn-sm",onClick:()=>markAllSession("a")},"✓ All Present — P1 (9am)"));
         if(showB2)allBtnRow.appendChild(h("button",{className:"btn btn-success btn-sm",onClick:()=>markAllSession("b")},"✓ All Present — P4 (11am)"));
       }
+      const _tap=regOneTap(),leftEl=h("span",{"aria-live":"polite",style:{fontSize:"12px",fontWeight:600,color:"var(--text2)",alignSelf:"center"}});
+      if(_tap)allBtnRow.appendChild(leftEl);
       hdr2.appendChild(allBtnRow);
+      hdr2.appendChild(h("button",{className:"btn btn-ghost btn-xs",style:{marginTop:"8px"},onClick:()=>{setRegOneTap(!_tap);updateRosterView();}},_tap?"Use the dropdowns instead":"Try one-tap marking"));   // v201
       rosterDiv.appendChild(hdr2);
 
       const card=h("div",{className:"card"});
       const tw=h("div",{style:{overflow:"auto"}});
-      const t=h("table",{className:"reg-table"});
+      const t=h("table",{className:"reg-table"+(_tap?" tap"+(showA2&&showB2?" two":""):"")});
       // (showA2/showB2/_offsite2 already derived above)
       // v81: tag Tutor (and on very narrow screens, House) columns so CSS can
       // hide them in phone portrait, keeping P1/P4 attendance selects visible.
       const hdrCells2=[];
-      hdrCells2.push(h("th",null,"#"));
+      hdrCells2.push(h("th",{className:"reg-num"},"#"));
       hdrCells2.push(h("th",null,"Name"));
       hdrCells2.push(h("th",{className:"reg-yr"},"Year"));
       hdrCells2.push(h("th",{className:"reg-house"},"House"));
@@ -18293,6 +18349,32 @@ const ctrlRow=h("div",{className:"flex mb-12",style:{gap:"8px",flexWrap:"wrap"}}
         return sel2;
       }
 
+      // v201: one-tap marks update their own row and the counts; the register isn't redrawn, so the
+      // page stays put under the thumb.
+      const rowBg=p=>{
+        const s=[...(showA2?[p.attA]:[]),...(showB2?[p.attB]:[])];
+        return s.includes("absent")?"var(--red-soft)":s.every(x=>x==="present")?"var(--green-soft)":"";
+      };
+      const sumEls={};
+      const paintCounts=()=>{
+        [["a","attA"],["b","attB"]].forEach(([s,f])=>{if(!sumEls[s])return;
+          sumEls[s][0].textContent="✓"+pupilsForList.filter(p=>p[f]==="present").length;sumEls[s][1].textContent="✗"+pupilsForList.filter(p=>p[f]==="absent").length;});
+        const n=f=>pupilsForList.filter(p=>!p[f]).length,parts=[];
+        if(showA2)parts.push((showB2&&!_offsite2?"P1: ":"")+(n("attA")?n("attA")+" to mark":"all marked"));
+        if(showB2&&!(_offsite2&&showA2))parts.push((showA2?"P4: ":"")+(n("attB")?n("attB")+" to mark":"all marked"));
+        leftEl.textContent=parts.join(" · ");
+      };
+      const tapCell=(p,sess,tr)=>{
+        const f=sess==="a"?"attA":"attB",lbl=sess==="a"?"P1":"P4";
+        const c=mkOneTap(p.name+", "+lbl,v=>{
+          setAtt(p.attKey,sess,v,actName);
+          logAction("ATTENDANCE",p.name+": "+sess.toUpperCase()+"="+v+" — "+actName);
+          p[f]=v;if(sess==="a"&&_offsite2)p.attB=v;   // setAtt copies P1 to P4 when offsite
+          c.paint(v);if(p.autoB)p.autoB();tr.style.background=rowBg(p);paintCounts();
+        });
+        c.paint(p[f]);
+        return h("td",{className:"reg-mark"},h("span",{className:"reg-lbl"},lbl),c.el);
+      };
       pupilsForList.forEach((p,i)=>{
         // In component mode, only check attendance for the visible session
         const anyAbs=isCompMode
@@ -18302,13 +18384,23 @@ const ctrlRow=h("div",{className:"flex mb-12",style:{gap:"8px",flexWrap:"wrap"}}
           ?(compSess==="A"?p.attA==="present":p.attB==="present")
           :(p.attA==="present"&&p.attB==="present");
         const tr3=h("tr",{style:{background:anyAbs?"var(--red-soft)":allPres?"var(--green-soft)":""}},
-          h("td",{style:{color:"var(--text3)",fontSize:"11px"}},String(i+1)),
-          h("td",{style:{fontWeight:600}},p.name),
+          h("td",{className:"reg-num",style:{color:"var(--text3)",fontSize:"11px"}},String(i+1)),
+          h("td",{className:"reg-name",style:{fontWeight:600}},p.name,_tap?h("span",{className:"reg-yr2"}," "+(displayYg(p.yg)||"")):null),
           h("td",{className:"reg-yr"},displayYg(p.yg)||"—"),
           h("td",{className:"reg-house"},p.house||"—"),
           h("td",{className:"reg-tutor",style:{fontFamily:"var(--mono)",fontSize:"10px"}},p.tutor||"—")
         );
         if(isCompMode&&pupilsForList.some(pp=>pp.pairing))tr3.appendChild(h("td",{className:"reg-pairing",style:{fontSize:"10px",color:gc(p.pairing)}},p.pairing||"—"));
+        if(_tap){   // v201
+          tr3.style.background=rowBg(p);
+          if(showA2)tr3.appendChild(tapCell(p,"a",tr3));
+          if(showB2&&_offsite2&&showA2){
+            const sp=h("span",{style:{fontSize:"12px",fontWeight:600,color:"var(--text2)"}});
+            p.autoB=()=>{sp.textContent=p.attB?"same as P1":"—";};p.autoB();
+            tr3.appendChild(h("td",{className:"reg-mark"},h("span",{className:"reg-lbl"},"P4"),sp));
+          }else if(showB2)tr3.appendChild(tapCell(p,"b",tr3));
+          tb.appendChild(tr3);return;
+        }
         if(showA2)tr3.appendChild(h("td",null,mkStaffAttSel(p,"a",p.attA)));
         if(showB2)tr3.appendChild(h("td",null,_offsite2&&showA2?h("span",{style:{fontSize:"10px",color:p.attB==="present"?"var(--green)":p.attB==="absent"?"var(--red)":"var(--text3)",fontWeight:600}},p.attB==="present"?"✓ auto":p.attB==="absent"?"✗ auto":p.attB||"—"):mkStaffAttSel(p,"b",p.attB)));
         tb.appendChild(tr3);
@@ -18321,9 +18413,11 @@ const ctrlRow=h("div",{className:"flex mb-12",style:{gap:"8px",flexWrap:"wrap"}}
       const presB2=pupilsForList.filter(p=>p.attB==="present").length;
       const absB2=pupilsForList.filter(p=>p.attB==="absent").length;
       const summaryParts2=[];
-      if(showA2)summaryParts2.push(h("span",{style:{fontWeight:600}},"A: "),h("span",{style:{color:"var(--green)"}},"✓"+presA2),h("span",{style:{color:"var(--red)",marginLeft:"3px"}},"✗"+absA2));
+      const sumPair=(s,pres,abs)=>(sumEls[s]=[h("span",{style:{color:"var(--green)"}},"✓"+pres),h("span",{style:{color:"var(--red)",marginLeft:"3px"}},"✗"+abs)]);   // v201: kept, so one-tap marks can update them
+      if(showA2)summaryParts2.push(h("span",{style:{fontWeight:600}},"P1: "),...sumPair("a",presA2,absA2));
       if(showA2&&showB2)summaryParts2.push(h("span",{style:{margin:"0 6px",color:"var(--border2)"}},"│"));
-      if(showB2)summaryParts2.push(h("span",{style:{fontWeight:600}},"B: "),h("span",{style:{color:"var(--green)"}},"✓"+presB2),h("span",{style:{color:"var(--red)",marginLeft:"3px"}},"✗"+absB2));
+      if(showB2)summaryParts2.push(h("span",{style:{fontWeight:600}},"P4: "),...sumPair("b",presB2,absB2));
+      if(_tap)paintCounts();
       if(_offsite2)summaryParts2.push(h("span",{style:{fontSize:"9px",color:"var(--purple)",marginLeft:"6px"}},"🔗 Offsite"));
       summaryParts2.push(h("button",{className:"btn btn-ghost btn-xs",style:{marginLeft:"auto"},onClick:()=>{
           const txt=actName+" — "+d.label+"\n"+pupilsForList.map((p,i)=>(i+1)+". "+p.name+" ("+p.house+") — A:"+(p.attA||"—")+" B:"+(p.attB||"—")).join("\n");
