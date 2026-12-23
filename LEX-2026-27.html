@@ -13,7 +13,7 @@
 // banner on every screen. After a reload into a current copy the list is shown, not lost.
 (function(W){
   'use strict';
-  var V=202;                                    // = CURRENT_VERSION without the "v" (lex-tests checks)
+  var V=203;                                    // = CURRENT_VERSION without the "v" (lex-tests checks)
   var JKEY='lex12-blockedwrites',MAXJ=300;
   var AUDIT=/\/rest\/v1\/(lex_log|lex_signins)(\?|$)/;   // the database records the version, never refuses
   var NOISE=/-(presence|appversion|synctest)/;           // lex_data keys that are nobody's edits
@@ -382,10 +382,11 @@
   /* v199: note text, amber, green and teal darkened to at least 4.5:1 on every background they
      are used on (WCAG 2.2 AA). The old grey was 2.8:1 and amber on yellow 2.9:1. --teal was
      used but never defined, so Spring 1 showed in black. */
-  --text3:#6b6963;
-  --accent:#2563eb;
+  --text3:#62605a;
+  --accent:#1d4ed8;   /* v203: was 4.2:1 on --accent-soft, the blue badges */
+  --on-accent:#ffffff;   /* v203: text on a solid accent, red, green, amber or purple */
   --accent-soft:#dbeafe;
-  --green:#147a39;
+  --green:#137035;
   --green-soft:#dcfce7;
   --amber:#a34a08;
   --amber-soft:#fef3c7;
@@ -394,7 +395,7 @@
   --teal2:#115e59;
   --teal-soft:#ccfbf1;
   --teal-soft2:#99f6e4;
-  --red:#dc2626;
+  --red:#b91c1c;
   --red-soft:#fee2e2;
   --purple:#7c3aed;
   --purple-soft:#ede9fe;
@@ -419,7 +420,8 @@ body.theme-dark{
   --text:#e8e6e1;
   --text2:#a8a59e;
   --text3:#9a978f;
-  --accent:#4f8ef7;
+  --accent:#7fb0ff;
+  --on-accent:#0f0f10;
   --accent-soft:#1a2d4a;
   --green:#22c55e;
   --green-soft:#0f2a1a;
@@ -495,7 +497,7 @@ body.density-spacious .stats-row{gap:16px;margin-bottom:24px;}
 .pref-row{display:flex;gap:6px;flex-wrap:wrap;}
 .pref-btn{padding:6px 12px;border-radius:var(--radius-sm);border:1px solid var(--border2);background:var(--surface2);color:var(--text2);font-size:12px;font-family:var(--font);cursor:pointer;transition:all .15s;}
 .pref-btn:hover{border-color:var(--accent);color:var(--text);}
-.pref-btn.active{background:var(--accent);color:#fff;border-color:var(--accent);font-weight:600;}
+.pref-btn.active{background:var(--accent);color:var(--on-accent);border-color:var(--accent);font-weight:600;}
 .pref-preview{margin-top:10px;padding:10px 12px;border-radius:var(--radius-sm);background:var(--surface2);border:1px solid var(--border);font-size:12px;color:var(--text2);line-height:1.6;}
 .theme-dark .sticky-l{background:var(--surface);}
 .theme-dark tr:hover .sticky-l{background:var(--surface2);}
@@ -593,11 +595,11 @@ label.field-label{font-size:11px;font-weight:500;color:var(--text2);display:bloc
 
 /* Buttons */
 .btn{padding:6px 14px;border-radius:var(--radius-sm);border:none;cursor:pointer;font-size:12px;font-weight:600;font-family:var(--font);transition:all .15s;display:inline-flex;align-items:center;gap:6px;}
-.btn-primary{background:var(--accent);color:#fff;box-shadow:0 1px 2px rgba(37,99,235,.3);}
+.btn-primary{background:#1d4ed8;color:#fff;box-shadow:0 1px 2px rgba(37,99,235,.3);}
 .btn-primary:hover{background:#1d4ed8;box-shadow:0 2px 6px rgba(37,99,235,.4);}
 .btn-success{background:#147a39;color:#fff;}   /* v199: fixed, as dark mode's --green is too pale for white text */
 .btn-success:hover{background:#0f6630;}
-.btn-danger{background:var(--red);color:#fff;}
+.btn-danger{background:var(--red);color:var(--on-accent);}
 .btn-danger:hover{background:#b91c1c;}
 .btn-ghost{background:transparent;color:var(--text2);border:1px solid var(--border2);}
 .btn-ghost:hover{background:var(--surface2);color:var(--text);}
@@ -838,7 +840,11 @@ function applyPrefs(){
   ["density-compact","density-normal","density-spacious"].forEach(c=>b.classList.remove(c));
   b.classList.add("density-"+prefs.density);
 }
-function setPref(key,val){prefs[key]=val;savePrefs();applyPrefs();renderPrefPanel();}
+function setPref(key,val){
+  prefs[key]=val;savePrefs();applyPrefs();renderPrefPanel();
+  // v203: activity colours are picked when a screen is drawn, so a new theme needs a redraw.
+  if(key==="theme"){if(isPublicTimetable())_pubRedraw();else if(isStaffView())_staffRedraw();else render();}
+}
 
 let prefPanelOpen=false;
 function togglePrefPanel(){
@@ -934,8 +940,15 @@ function renderPrefPanel(){
 // ═══════════════════════════════════════════════
 // CONSTANTS & UTILITIES
 // ═══════════════════════════════════════════════
-const COLORS=["#2563eb","#d97706","#16a34a","#dc2626","#7c3aed","#0891b2","#db2777","#65a30d","#ca8a04","#ea580c"];
-function gc(n){return COLORS[Math.abs([...String(n||"")].reduce((a,c)=>a+c.charCodeAt(0),0))%COLORS.length];}
+// v203: the ten activity colours, used as text, as edges and (with two hex digits added) as faint
+// fills. The old set scored as low as 2.2:1 as text. Each is now at least 4.5:1 on every background
+// LEX uses, its own fill included: COLORS for the light theme, COLORS_DARK for the dark. The order is
+// the hues' old order, so an activity keeps its colour family. gcSolid is for white text on a colour.
+const COLORS=["#1d4ed8","#7a4a12","#12692f","#ab1020","#6d28d9","#0b6078","#ad1457","#456900","#665a00","#a63500"];
+const COLORS_DARK=["#7fb0ff","#f0a63c","#4fd07f","#ff8a8a","#b9a2ff","#4cc9e8","#ff8cc3","#a3d44a","#e6cc3a","#ff9a5c"];
+function _gcIndex(n){return Math.abs([...String(n||"")].reduce((a,c)=>a+c.charCodeAt(0),0))%COLORS.length;}
+function gc(n){return (prefs.theme==="dark"?COLORS_DARK:COLORS)[_gcIndex(n)];}
+function gcSolid(n){return COLORS[_gcIndex(n)];}
 
 // Robust pupil matching: normalise emails for comparison
 function normEmail(e){return(e||"").trim().toLowerCase().replace(/\s+/g,"");}
@@ -1216,7 +1229,7 @@ function buildExcelFilterPopup(opts){
 //   SYSTEM_YEAR_LABEL = "2026-27"
 //   PLANNING_YEAR_MODE = true  (shows yellow "Planning Year — not yet active" banner)
 //   LS_PREFIX = "lex12-"
-const CURRENT_VERSION = 'v202';
+const CURRENT_VERSION = 'v203';
 const DEBUG=false; // v121: gate verbose logs; console.error/warn stay live
 function dlog(){ if(DEBUG){ try{ console.log.apply(console,arguments); }catch(_){} } }
 // ── Admin allow-list (v109) ───────────────────────────────
@@ -6220,7 +6233,7 @@ function _ovComposeValue(text,f){
 // The new window has none of LEX's stylesheet, so the theme colours the cells refer to are defined
 // again here. They are the light-theme values on purpose: a dark-mode admin still gets a white page.
 const OV_PRINT_VARS={"--surface2":"#f8f7f4","--border":"#e0deda","--border2":"#d0cfc9","--text":"#1a1916",
-  "--text2":"#5c5a55","--text3":"#6b6963","--accent":"#2563eb","--purple":"#7c3aed"};
+  "--text2":"#5c5a55","--text3":"#62605a","--accent":"#1d4ed8","--purple":"#7c3aed"};
 function overviewPrintDoc(tableHtml,title,printedAt){
   const esc=x=>String(x==null?"":x).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
   const vars=Object.keys(OV_PRINT_VARS).map(k=>k+":"+OV_PRINT_VARS[k]+";").join("");
@@ -6761,11 +6774,11 @@ function renderStaffCal(el){
           function makeModeBtn(label,mode,bgCol){
             return h("div",{className:"cell-popup-item",
               style:{flex:1,textAlign:"center",padding:"3px 0",fontSize:"9px",fontWeight:700,borderRadius:"4px",
-                background:sessMode===mode?bgCol:"transparent",color:sessMode===mode?"#fff":"var(--text3)",cursor:"pointer"},
+                background:sessMode===mode?bgCol:"transparent",color:sessMode===mode?"var(--on-accent)":"var(--text3)",cursor:"pointer"},
               onClick:e2=>{e2.stopPropagation();sessMode=mode;
                 Array.from(modeBar.children).forEach((b,i)=>{
                   const m2=["AB","A","B"][i];const c2=["var(--text)","var(--accent)","var(--purple)"][i];
-                  b.style.background=sessMode===m2?c2:"transparent";b.style.color=sessMode===m2?"#fff":"var(--text3)";
+                  b.style.background=sessMode===m2?c2:"transparent";b.style.color=sessMode===m2?"var(--on-accent)":"var(--text3)";
                 });
                 buildPopupList(); // rebuild list for new mode
               }
@@ -6821,10 +6834,10 @@ function renderStaffCal(el){
             position:"absolute",top:"3px",right:sess==="A"?"auto":"3px",left:sess==="A"?"3px":"auto",zIndex:2,
             fontSize:"8px",fontWeight:700,cursor:"pointer",
             background:isL?(sess==="A"?"var(--accent)":"var(--purple)"):"var(--surface2)",
-            color:isL?"#fff":"var(--text3)",border:isL?"none":"1px solid var(--border)",
+            color:isL?"var(--on-accent)":"var(--text3)",border:isL?"none":"1px solid var(--border)",
             borderRadius:"3px",padding:"1px 4px",lineHeight:"13px",userSelect:"none"
           },onClick:e2=>{e2.stopPropagation();const nr=info.role==="lead"?"support":"lead";saSet(rk,info.act,nr);saveAll();
-            const nl=nr==="lead";rb.textContent=nl?"L":"S";rb.style.background=nl?(sess==="A"?"var(--accent)":"var(--purple)"):"var(--surface2)";rb.style.color=nl?"#fff":"var(--text3)";rb.style.border=nl?"none":"1px solid var(--border)";
+            const nl=nr==="lead";rb.textContent=nl?"L":"S";rb.style.background=nl?(sess==="A"?"var(--accent)":"var(--purple)"):"var(--surface2)";rb.style.color=nl?"var(--on-accent)":"var(--text3)";rb.style.border=nl?"none":"1px solid var(--border)";
             logAction("ROLE_CHANGE",s.n+" "+info.act+" ("+sess+") "+dates[di]?.label+": "+nr);}
           },isL?"L":"S");
           td.appendChild(rb);
@@ -6842,10 +6855,10 @@ function renderStaffCal(el){
         const rbH=h("div",{title:"Click to toggle Lead/Support role",style:{
           position:"absolute",top:"3px",right:filledSess==="A"?"auto":"3px",left:filledSess==="A"?"3px":"auto",zIndex:2,
           fontSize:"8px",fontWeight:700,cursor:"pointer",
-          background:isLH?sessCol:"var(--surface2)",color:isLH?"#fff":"var(--text3)",
+          background:isLH?sessCol:"var(--surface2)",color:isLH?"var(--on-accent)":"var(--text3)",
           border:isLH?"none":"1px solid var(--border)",borderRadius:"3px",padding:"1px 4px",lineHeight:"13px",userSelect:"none"
         },onClick:e2=>{e2.stopPropagation();const nr=info.role==="lead"?"support":"lead";saSet(rkHalf,compName,nr);saveAll();
-          const nl=nr==="lead";rbH.textContent=nl?"L":"S";rbH.style.background=nl?sessCol:"var(--surface2)";rbH.style.color=nl?"#fff":"var(--text3)";rbH.style.border=nl?"none":"1px solid var(--border)";
+          const nl=nr==="lead";rbH.textContent=nl?"L":"S";rbH.style.background=nl?sessCol:"var(--surface2)";rbH.style.color=nl?"var(--on-accent)":"var(--text3)";rbH.style.border=nl?"none":"1px solid var(--border)";
           logAction("ROLE_CHANGE",s.n+" "+compName+" ("+filledSess+") "+dates[di]?.label+": "+nr);}
         },isLH?"L":"S");
         td.appendChild(rbH);
@@ -6880,10 +6893,10 @@ function renderStaffCal(el){
         const rkSingle=sd.split?(baseKey+"|"+(actA?"A":"B")):baseKey;
         const roleBadge=h("div",{title:"Click to toggle Lead/Support role",style:{
           position:"absolute",top:"3px",right:"3px",zIndex:2,fontSize:"8px",fontWeight:700,cursor:"pointer",
-          background:isLead?"var(--accent)":"var(--surface2)",color:isLead?"#fff":"var(--text3)",
+          background:isLead?"var(--accent)":"var(--surface2)",color:isLead?"var(--on-accent)":"var(--text3)",
           border:isLead?"none":"1px solid var(--border)",borderRadius:"3px",padding:"1px 4px",lineHeight:"13px",userSelect:"none"
         },onClick:(e2)=>{e2.stopPropagation();const nr=actRole==="lead"?"support":"lead";saSet(rkSingle,act,nr);saveAll();
-          const nl=nr==="lead";roleBadge.textContent=nl?"L":"S";roleBadge.style.background=nl?"var(--accent)":"var(--surface2)";roleBadge.style.color=nl?"#fff":"var(--text3)";roleBadge.style.border=nl?"none":"1px solid var(--border)";
+          const nl=nr==="lead";roleBadge.textContent=nl?"L":"S";roleBadge.style.background=nl?"var(--accent)":"var(--surface2)";roleBadge.style.color=nl?"var(--on-accent)":"var(--text3)";roleBadge.style.border=nl?"none":"1px solid var(--border)";
           logAction("ROLE_CHANGE",s.n+" "+act+" "+dates[di]?.label+": "+nr);}
         },isLead?"L":"S");
         td.appendChild(roleBadge);
@@ -6902,7 +6915,7 @@ function renderStaffCal(el){
           const halfWrap=h("div",{style:{display:"flex",width:"100%",height:"100%",minHeight:"42px",gap:"1px"}});
           function makeSplitHalf(label,name,venue,isActive,halfCol){
             const div=h("div",{style:{flex:1,background:isActive?halfCol+"22":"var(--surface2)",border:isActive?"1px solid "+halfCol+"44":"none",display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",padding:"2px 3px",borderRadius:"3px"}});
-            div.appendChild(h("div",{style:{fontSize:"8px",fontWeight:700,color:isActive?"#fff":"var(--text3)",background:isActive?halfCol:"transparent",borderRadius:"3px",padding:"0 4px",marginBottom:"1px",lineHeight:"14px"}},label));
+            div.appendChild(h("div",{style:{fontSize:"8px",fontWeight:700,color:isActive?"var(--on-accent)":"var(--text3)",background:isActive?halfCol:"transparent",borderRadius:"3px",padding:"0 4px",marginBottom:"1px",lineHeight:"14px"}},label));
             if(isActive){div.appendChild(h("div",{style:{color:halfCol,fontWeight:600,fontSize:"9px",lineHeight:"1.2",textAlign:"center",wordBreak:"break-word"}},name));if(venue)div.appendChild(h("div",{style:{color:"var(--text3)",fontSize:"8px",fontStyle:"italic",textAlign:"center"}},venue));}
             return div;
           }
@@ -15060,12 +15073,12 @@ function renderAdminActs(el){
       const isSpecial=d.note&&(d.note.toLowerCase().includes("open")||d.note.toLowerCase().includes("morning"));
       dbtn.appendChild(h("button",{
         className:"btn btn-xs","data-fkey":"d|"+a.id+"|"+di,
-        style:{background:isOn?"var(--accent)":"var(--surface2)",color:isOn?"#fff":"var(--text3)",border:"1px solid "+(isOn?"var(--accent)":"var(--border)"),padding:"2px 4px",fontSize:"9px",minWidth:"32px",outline:isSpecial&&isOn?"2px solid var(--amber)":"none"},
+        style:{background:isOn?"var(--accent)":"var(--surface2)",color:isOn?"var(--on-accent)":"var(--text3)",border:"1px solid "+(isOn?"var(--accent)":"var(--border)"),padding:"2px 4px",fontSize:"9px",minWidth:"32px",outline:isSpecial&&isOn?"2px solid var(--amber)":"none"},
         title:d.label+(d.note?" — "+d.note:""),
         onClick:e=>{if(a.di.includes(di))a.di=a.di.filter(x=>x!==di);else{a.di.push(di);a.di.sort((x,y)=>x-y);}saveAll();
           // v187: repaint this button only. Rebuilding all 127 rows for one date took ~4.5 s on a
           // school laptop. (The sort was also alphabetical: 10 came before 8.)
-          const on2=a.di.includes(di),b=e.currentTarget;b.style.background=on2?"var(--accent)":"var(--surface2)";b.style.color=on2?"#fff":"var(--text3)";
+          const on2=a.di.includes(di),b=e.currentTarget;b.style.background=on2?"var(--accent)":"var(--surface2)";b.style.color=on2?"var(--on-accent)":"var(--text3)";
           b.style.border="1px solid "+(on2?"var(--accent)":"var(--border)");b.style.outline=isSpecial&&on2?"2px solid var(--amber)":"none";}
       },d.label.replace("Sat ","").replace(/[A-Za-z]+ /,"").trim()+(isSpecial?"★":"")));
     });
@@ -17779,8 +17792,8 @@ function renderPupilView(){
     const sec=h("div",{style:{padding:"10px 16px",borderBottom:"1px solid var(--border)"}});
     sec.appendChild(h("div",{style:{fontWeight:600,fontSize:"12px",color:halfColor(hv),marginBottom:"6px"}},halfLabel(hv)));
     rows.filter(r=>((r.date&&r.date.half)||"S1")===hv).forEach(r=>{
-      const col=r.name?gc(r.name):"var(--text3)";
-      const line=h("div",{style:{display:"flex",gap:"10px",padding:"5px 0",alignItems:"baseline",opacity:r.past?"0.55":"1"}},
+      const col=r.name&&!r.past?gc(r.name):"var(--text3)";   // v203: past dates in plain grey; faded, they were 1.8:1
+      const line=h("div",{style:{display:"flex",gap:"10px",padding:"5px 0",alignItems:"baseline"}},
         h("div",{style:{width:"78px",flexShrink:0,fontSize:"12px",color:"var(--text3)"}},r.date.label),
         h("div",{style:{flex:1,minWidth:0}},
           h("div",{style:{fontSize:"13px",fontWeight:600,color:col}},r.name||"Not allocated yet"),
@@ -18847,7 +18860,7 @@ const ctrlRow=h("div",{className:"flex mb-12",style:{gap:"8px",flexWrap:"wrap"}}
             const col=act?gc(act):null;
             td.style.background=act?col+"18":"transparent";
             if(act){
-              const roleSpan=h("span",{style:{fontSize:"8px",fontWeight:700,padding:"0 3px",borderRadius:"3px",marginBottom:"2px",display:"inline-block",background:role==="lead"?"var(--accent)":"var(--surface2)",color:role==="lead"?"white":"var(--text2)"}},role==="lead"?"L":"S");
+              const roleSpan=h("span",{style:{fontSize:"8px",fontWeight:700,padding:"0 3px",borderRadius:"3px",marginBottom:"2px",display:"inline-block",background:role==="lead"?"var(--accent)":"var(--surface2)",color:role==="lead"?"var(--on-accent)":"var(--text2)"}},role==="lead"?"L":"S");
               td.appendChild(roleSpan);
               if(hasSplit){
                 td.appendChild(h("div",{style:{fontWeight:600,color:col,fontSize:"10px"}},act));
@@ -19351,7 +19364,7 @@ function renderAdminWeighting(el){
     "Each assigned cell shows a small badge in the top-right corner:"));
   roleCard.appendChild(h("div",{className:"flex",style:{gap:"12px",marginBottom:"8px"}},
     h("div",{className:"flex",style:{alignItems:"center",gap:"6px"}},
-      h("span",{style:{background:"var(--accent)",color:"#fff",fontSize:"11px",fontWeight:700,borderRadius:"3px",padding:"2px 6px"}},"L"),
+      h("span",{style:{background:"var(--accent)",color:"var(--on-accent)",fontSize:"11px",fontWeight:700,borderRadius:"3px",padding:"2px 6px"}},"L"),
       h("span",{style:{fontSize:"12px"}},"Lead — gets wtLead weighting")),
     h("div",{className:"flex",style:{alignItems:"center",gap:"6px"}},
       h("span",{style:{background:"var(--surface2)",color:"var(--text3)",fontSize:"11px",fontWeight:700,borderRadius:"3px",padding:"2px 6px",border:"1px solid var(--border)"}},"S"),
@@ -19610,7 +19623,7 @@ function updatePresenceBadge(){
     const dot=h("span",{title:_pwho+(u.email&&u.email!==u.name?" · "+u.email:"")+(u.view==="staff"?" (staff portal)":" (admin)"),style:{
       display:"inline-flex",alignItems:"center",justifyContent:"center",
       width:"22px",height:"22px",borderRadius:"50%",fontSize:"9px",fontWeight:700,color:"#fff",
-      background:gc(u.email||u.name||u.clientId||"?"),cursor:"default",marginLeft:"2px",
+      background:gcSolid(u.email||u.name||u.clientId||"?"),cursor:"default",marginLeft:"2px",
       border:u.view==="staff"?"2px solid var(--purple)":"2px solid var(--accent)"
     }},_plabel);
     el.appendChild(dot);
@@ -19917,7 +19930,7 @@ function _showRemoteUpdateBanner(){
   if(document.getElementById("remote-update-banner"))return; // already showing
   const b=h("div",{id:"remote-update-banner",style:{
     position:"fixed",top:"60px",right:"16px",zIndex:9998,
-    background:"var(--accent)",color:"white",padding:"8px 14px",
+    background:"var(--accent)",color:"var(--on-accent)",padding:"8px 14px",
     borderRadius:"var(--radius-sm)",boxShadow:"0 4px 12px rgba(0,0,0,0.18)",
     fontSize:"12px",fontWeight:600,cursor:"pointer",
     display:"flex",alignItems:"center",gap:"8px"

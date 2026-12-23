@@ -3273,7 +3273,7 @@ function v183Tests() {
   t("theme fills are kept when printed (print-color-adjust)", d.includes("-webkit-print-color-adjust:exact;print-color-adjust:exact;"));
   t("the grid is placed in the page unchanged", d.includes(TABLE));
   t("…and drops its on-screen 1200px minimum and sticky header", d.includes("min-width:0!important") && d.includes("th{position:static!important;}"));
-  t("the colours the cells refer to are defined, in the light theme", d.includes(":root{--surface2:#f8f7f4;") && d.includes("--text:#1a1916;") && d.includes("--border:#e0deda;") &&d.includes("--purple:#7c3aed;") && d.includes("--accent:#2563eb;"));
+  t("the colours the cells refer to are defined, in the light theme", d.includes(":root{--surface2:#f8f7f4;") && d.includes("--text:#1a1916;") && d.includes("--border:#e0deda;") &&d.includes("--purple:#7c3aed;") && d.includes("--accent:" + /:root\{[\s\S]*?--accent:(#[0-9a-f]{6});/.exec(src)[1] + ";"));   // v203: the same accent as the app
   t("the title is escaped, in the tab title and the heading", d.includes("<title>LEX Year Overview &lt;2026-27&gt; &amp; co</title>") && d.includes("<h2>LEX Year Overview &lt;2026-27&gt; &amp; co</h2>") && !d.includes("<2026-27>"));
   t("the print dialog opens by itself", d.includes("window.onload=()=>{window.print();}") && (d.match(/<\/script>/g) || []).length === 1 && d.endsWith("</body></html>"));
 
@@ -4217,6 +4217,8 @@ function v199Tests() {
   const cr = (a, b) => { const p = [lum(a), lum(b)].sort((x, y) => y - x); return (p[0] + 0.05) / (p[1] + 0.05); };
   const low = T => { const out = []; const chk = (fg, bgs) => bgs.forEach(bg => { const r = T[fg] && T[bg] ? cr(T[fg], T[bg]) : 0; if (r < 4.5) out.push(fg + " on " + bg + " " + r.toFixed(2)); });
     const base = ["surface", "surface2", "surface3", "bg"];
+    chk("accent", base.concat("accent-soft", "purple-soft")); chk("red", base.concat("red-soft")); chk("purple", base.concat("purple-soft"));   // v203
+    ["accent", "red", "purple"].forEach(bg => chk("on-accent", [bg]));
     chk("text2", base); chk("text3", base); chk("green", base.concat("green-soft")); chk("amber", base.concat("amber-soft", "amber-soft2")); chk("teal", base.concat("teal-soft")); chk("teal2", ["surface", "surface2", "teal-soft2"]); return out; };
   t("light theme: notes, green, amber and teal are at least 4.5:1 on every background they use", low(light).length === 0, low(light).join("; "));
   t("dark theme too", low(dark).length === 0, low(dark).join("; "));
@@ -4310,6 +4312,35 @@ function v201Tests() {
   t("the admin registers keep their dropdowns", src.split("ATT_CODES.forEach(({v,short})=>{const o=h(\"option\",{value:v},short);").length - 1 === 2);
 }
 
+function v203Tests() {
+  S("v203 — activity colours readable as text, in both themes");
+  const G = theme => new Function("prefs", grab("const COLORS=[", "\r\n", "COLORS") + "\n" + grab("const COLORS_DARK=[", "\r\n", "COLORS_DARK") + "\n" + grab("function _gcIndex(n){", "\r\n", "_gcIndex") + "\n" +
+    grab("function gc(n){", "\r\n", "gc") + "\n" + grab("function gcSolid(n){", "\r\n", "gcSolid") + "\nreturn {gc,gcSolid,COLORS,COLORS_DARK};")({ theme });
+  const L = G("light"), D = G("dark");
+  const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+  const lum = c => { const v = c.map(x => x / 255).map(x => x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4)); return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]; };
+  const cr = (a, b) => { const p = [lum(a), lum(b)].sort((x, y) => y - x); return (p[0] + 0.05) / (p[1] + 0.05); };
+  const bgs = head => { const css = grab(head, "\r\n}", "colours"); return ["surface", "surface2", "surface3", "bg"].map(k => rgb(new RegExp("--" + k + ":(#[0-9a-f]{6})").exec(css)[1])); };
+  // the fills the code really makes: a colour plus two hex digits
+  const fills = [...new Set([...src.matchAll(/(?:col|gc\([^()]*\))\+"([0-9a-f]{2})"/g)].map(m => parseInt(m[1], 16) / 255))].filter(a => a < 0.15);
+  t("the test knows the fills in use", fills.length >= 5, fills.length);
+  const low = (cols, B) => { const out = []; cols.forEach(c => B.forEach(b => [0, ...fills].forEach(a => { const f = rgb(c), r = cr(f, f.map((x, i) => x * a + b[i] * (1 - a))); if (r < 4.5) out.push(c + " " + r.toFixed(2)); }))); return out; };
+  const l1 = low(L.COLORS, bgs(":root{\r\n  --bg:")), d1 = low(L.COLORS_DARK, bgs("body.theme-dark{"));
+  t("light theme: all ten are at least 4.5:1 on every background and on their own fills", l1.length === 0, l1.slice(0, 4).join("; "));
+  t("dark theme too, with its own ten", d1.length === 0, d1.slice(0, 4).join("; "));
+  t("white initials on a colour are readable whichever theme is on", L.COLORS.every(c => cr([255, 255, 255], rgb(c)) >= 4.5) && D.gcSolid("Alpha") === L.gc("Alpha"));
+  t("ten different colours in each", new Set(L.COLORS).size === 10 && new Set(L.COLORS_DARK).size === 10 && L.COLORS_DARK.length === 10);
+  // An activity keeps its place in the list, so its colour family: compare with the old rule, spelt out.
+  const old = n => [...n].reduce((a, c) => a + c.charCodeAt(0), 0) % 10;
+  t("an activity keeps its place, and is the same family in both themes", ["Alpha", "Bravo then Charlie", "Délta 9"].every(n => L.gc(n) === L.COLORS[old(n)] && D.gc(n) === L.COLORS_DARK[old(n)]));
+  const hue = h => { const [r, g, b] = rgb(h), mx = Math.max(r, g, b), d = mx - Math.min(r, g, b); return ((mx === r ? (g - b) / d + 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4) * 60) % 360; };
+  const was = ["#2563eb", "#d97706", "#16a34a", "#dc2626", "#7c3aed", "#0891b2", "#db2777", "#65a30d", "#ca8a04", "#ea580c"], gap = (a, b) => { const d = Math.abs(hue(a) - hue(b)); return Math.min(d, 360 - d); };
+  t("…close to the hue it had before", was.every((w, i) => gap(w, L.COLORS[i]) <= 20 && gap(w, L.COLORS_DARK[i]) <= 25), was.map((w, i) => Math.round(gap(w, L.COLORS[i])) + "/" + Math.round(gap(w, L.COLORS_DARK[i]))).join());
+  t("changing the theme redraws the screen, so the colours change with it", has('if(key==="theme"){if(isPublicTimetable())_pubRedraw();else if(isStaffView())_staffRedraw();else render();}'));
+  t("a pupil's past dates are plain grey, not faded", has('const col=r.name&&!r.past?gc(r.name):"var(--text3)";') && !/opacity:r\.past/.test(src));
+  t("text on a solid theme colour follows the theme", !/background:"var\(--(accent|purple|red)\)",color:"(#fff|white)"/.test(src) && !/\?"var\(--accent\)":"var\(--surface2\)",color:\w+\?"#fff"/.test(src));
+}
+
 // ── summary ──────────────────────────────────────────────────────────────────
 (async () => {
   try { await p0Tests(); }
@@ -4364,6 +4395,8 @@ function v201Tests() {
   catch (e) { fail++; failures.push("v200 → the tests threw: " + e.message); console.log("  FAIL  the v200 tests threw — " + (e.stack || e)); }
   try { v201Tests(); }
   catch (e) { fail++; failures.push("v201 → the tests threw: " + e.message); console.log("  FAIL  the v201 tests threw — " + (e.stack || e)); }
+  try { v203Tests(); }
+  catch (e) { fail++; failures.push("v203 → the tests threw: " + e.message); console.log("  FAIL  the v203 tests threw — " + (e.stack || e)); }
   try { await v186Tests(); }
   catch (e) { fail++; failures.push("v186 → the tests threw: " + e.message); console.log("  FAIL  the v186 tests threw — " + (e.stack || e)); }
   try { await blockTests(); }
