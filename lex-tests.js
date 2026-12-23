@@ -1008,6 +1008,18 @@ var ENG_SRC = [
   grab("function _moveRunsOn(to,di){", "\r\n}", "_moveRunsOn"),
   grab("function pupilMovePlan(email,scope,to,ticks){", "\r\n}", "pupilMovePlan"),
   grab("function applyPupilMove(plan){", "\r\n}", "applyPupilMove"),
+  // v211: their names
+  grab("function _leaverRecord(ne){", "\r\n}", "_leaverRecord"),
+  grab("function findPupilOrLeaver(email){", "\r\n", "findPupilOrLeaver"),
+  grab("function _leaverLabel(ne){", "\r\n", "_leaverLabel"),
+  grab("function rememberLeavers(list){", "\r\n}", "rememberLeavers"),
+  grab("function unnamedLeavers(){", "\r\n}", "unnamedLeavers"),
+  grab("function nameLeaversFrom(list){", "\r\n}", "nameLeaversFrom"),
+  grab("function leaversOnDates(dis){", "\r\n}", "leaversOnDates"),
+  grab("function getAtt(key){", "\r\n}", "getAtt"),
+  grab("function getPupilsOnActDate(", "\r\n}", "getPupilsOnActDate"),
+  grab("function ygRank(yg){", "\r\n}", "ygRank"),
+  grab("function cmpPupilYgSurname(", "\r\n}", "cmpPupilYgSurname"),
   // v210: pupils who have left
   grab("function _leaverKeeps(ne,di){", "\r\n", "_leaverKeeps"),
   grab("function leaversWithEntries(){", "\r\n}", "leaversWithEntries"),
@@ -1028,7 +1040,7 @@ var ENG = (w) => new Function("W", `
   let acts=W.acts,pupils=W.pupils||[],dates=W.dates,formData=W.fd,allocOverrides=W.ao||{},
       allocDateOverrides=W.ado||{},allocHistory=W.hist||[],allocRes=W.res||[],
       waitingList={},allocLog=[],_findActFuzzyCache=null,_engMapCache=null;
-  const reruns=[],actions=[];
+  const reruns=[],actions=[];let leavers=W.leavers||{};const emptied=[];function _allowEmptySave(k){emptied.push(k);}
   const _actMap=new Map();acts.forEach(a=>_actMap.set(a.n,a));        // last wins, as _actCache does
   function findActByName_exact(n){return _actMap.get(n)||null;}
   function findPupilByEmail(e){return pupils.find(p=>normEmail(p.email)===normEmail(e))||null;}
@@ -1048,6 +1060,7 @@ var ENG = (w) => new Function("W", `
   ${ENG_SRC}
   return {run(){runAllocEngineV12();return {res:allocRes,log:allocLog,wl:waitingList};},
     go(keep){runAllocEngineV12(keep);return {res:allocRes,log:allocLog,wl:waitingList,run:_allocLastRun};},
+    leavers,emptied,find:findPupilOrLeaver,roster:findPupilByEmail,label:_leaverLabel,remember:rememberLeavers,unnamed:unnamedLeavers,nameFrom:nameLeaversFrom,leftOn:leaversOnDates,onDate:getPupilsOnActDate,
     left:leaversWithEntries,clearLeft:clearFutureEntries,get forms(){return formData;},get wait(){return waitingList;},att:attendance,
     undo:undoChange,canUndo:_canUndo,state:_pupilState,note:_noteUndo,get undos(){return _undoList;},
     fresh(){_engMapCache=null;_allAllocEmailsCache=null;},busy:busiestDayCounts,perDay:getCountPerActDate,onDates:allocCountsOnDates,ifFull:confirmIfFull,asked,
@@ -1384,7 +1397,7 @@ var P0_SRC = [
 var P0_UNREACHABLE = grab("  if(!gotAny){", "\r\n  }", "loadFromSupabase unreachable branch");
 var mkClient = (server, ls, opts) => new Function("SERVER", "LS", "OPTS", `
   let acts=[],staff=[],pupils=[],dates=[],priorYTD={},allocOverrides={},allocHistory=[],formData=[],allocRes=[],venues=[],
-      consentMap={},savedSubGroups={},notepadText="",designations=[],sa={},overviewData={},attendance={};
+      consentMap={},savedSubGroups={},notepadText="",designations=[],leavers={},sa={},overviewData={},attendance={};
   let _lastSyncedFingerprints={},_loadedNonEmpty={},_saveGuardBlocked={},syncStatus="online",lastSyncTime=null,
       _hasPendingSupaWrite=false,_supaDbc=null,_supaWriteInFlight=false,_saveRetryCount=0,_saveLastError=null,_autosnapDirty=false;
   const supaClient={url:"https://db.test",key:"k"};const fetch=SERVER.fetch;const localStorage=LS;
@@ -1418,7 +1431,7 @@ var mkClient = (server, ls, opts) => new Function("SERVER", "LS", "OPTS", `
     forceSync:forceSyncNow,saveLocalNow:()=>saveLocal(),reloadFromLS(){loadLocal();_primeBlobBaseline();},restorePending:_restorePending,rawSet:(k,v)=>supaSet("lex12-"+k,v),push:_pushDirtyBlobs,saveSupa,flush:_flushOnUnload,noteDirty:_noteDirtyBlobsNow,
     markOverwrite:markBlobsForOverwrite,merge:_blobMerge,ABSENT:_ABSENT,conflicts,
     get acts(){return acts;},set acts(v){acts=v;},get ovr(){return allocOverrides;},set ovr(v){allocOverrides=v;},
-    get notepad(){return notepadText;},set notepad(v){notepadText=v;},get consent(){return consentMap;},
+    get leavers(){return leavers;},set leavers(v){leavers=v;},allowEmpty:_k=>{_loadedNonEmpty[_k]=false;},get notepad(){return notepadText;},set notepad(v){notepadText=v;},get consent(){return consentMap;},
     setPending(v){_hasPendingSupaWrite=v;},stamps:()=>_blobStamps,newStamp:_newStamp};`)(server, ls, opts || {});
 var mkLS = () => { const m = {}; return { getItem: k => (k in m ? m[k] : null), setItem: (k, v) => { m[k] = String(v); }, removeItem: k => { delete m[k]; }, _m: m }; };
 var ACTS0 = [{ id: "A1", n: "Golf", cap: 14, v: "Range", di: [0, 1], staff: ["JAR"] }, { id: "A2", n: "Chess", cap: 10, v: "Library", di: [0], staff: [] },
@@ -2933,6 +2946,7 @@ var SNAP_SRC = [
   grab("function _localBackupNudge(){", "\r\n}", "_localBackupNudge"),
   grab("async function snapshotsLoad(limit){", "\r\n}", "snapshotsLoad"),
   grab("async function snapshotData(id){", "\r\n}", "snapshotData"),
+  grab("function _blobTypeOk(k,v){", "\r\n}", "_blobTypeOk"),
   grab("async function _restoreFullBackup(data,label){", "\r\n}", "_restoreFullBackup"),
   grab("async function runAllocationChecked(auto,everyone){", "\r\n}", "runAllocationChecked")
 ].join("\n");
@@ -3006,7 +3020,7 @@ var mkSnapApp = (W, O) => new Function("W", "O", `
   const S0=JSON.parse(JSON.stringify(O.s));
   let acts=S0.acts,staff=S0.staff,sa=S0.sa,pupils=S0.pupils,dates=S0.dates,priorYTD=S0.priorYTD,allocOverrides=S0.allocOverrides,
       allocDateOverrides=S0.allocDateOverrides,allocHistory=S0.allocHistory,formData=S0.formData,allocRes=S0.allocRes,venues=S0.venues,
-      consentMap=S0.consentMap,savedSubGroups=S0.savedSubGroups,notepadText=S0.notepadText,attendance=S0.attendance,activityLog=[],snapshots=[{ts:"x",label:"local"}];
+      consentMap=S0.consentMap,savedSubGroups=S0.savedSubGroups,notepadText=S0.notepadText,attendance=S0.attendance,leavers=S0.leavers||{},activityLog=[],snapshots=[{ts:"x",label:"local"}];
   const blocks=S0.blocks;
   const R={log:[],toasts:[],confirms:[],engine:0,engineAt:[],forced:[],saved:0,localSnaps:[]};
   function logAction(a,d){R.log.push(a+": "+(d||""));}
@@ -3025,7 +3039,7 @@ var mkSnapApp = (W, O) => new Function("W", "O", `
   return {R,document,take:takeCloudSnapshot,before:snapshotBeforeAction,daily:_dailyCloudSnapshot,tick:_dailyCloudSnapshotTick,afterLoad(){_snapAfterLoad=true;},
     run:runAllocationChecked,restore:_restoreFullBackup,list:snapshotsLoad,data:snapshotData,summary:_snapshotSummary,drops:_snapshotDrops,
     payload:_fullBackupPayload,nudge:_localBackupNudge,status:()=>_snapStatus,banner:()=>document.getElementById("lex-snapshot-banner"),
-    state:()=>({acts,staff,sa,pupils,dates,allocOverrides,allocDateOverrides,consentMap,attendance,formData,allocRes,venues,notepad:notepadText})};`)(W, O);
+    state:()=>({acts,staff,sa,pupils,dates,allocOverrides,allocDateOverrides,consentMap,attendance,formData,allocRes,venues,leavers,notepad:notepadText})};`)(W, O);
 async function v179Tests() {
   S("v179 — cloud snapshots");
   const settle = () => new Promise(r => setTimeout(r, 20));
@@ -3066,6 +3080,10 @@ async function v179Tests() {
       && st.pupils.length === 4 && JSON.stringify(st.consentMap) === JSON.stringify(F.consentMap) && JSON.stringify(st.sa) === JSON.stringify(F.sa) && st.notepad === "invented notes");
     t("…through the confirmed-restore path (the restored keys may overwrite)", ["acts", "pupils", "allocoverrides", "consentmap"].every(k => B.R.forced.includes(k)) && B.R.saved === 1);
     t("…saying per-date entries and attendance are not written back", /NOT written back yet: per-date entries and attendance marks/.test(B.R.confirms[0] || ""));
+    const keep = { "left@example.test": { surname: "Sample" } }, K = mkSnapApp(page(mkSnapServer()), { s: Object.assign(EMPTY(), { leavers: keep }) });
+    const old = Object.assign({}, want); delete old.leavers; await K.restore(old, "a backup from before v211");
+    t("v211: restoring a backup from before v211 keeps the names already held; a newer one brings its own", JSON.stringify(K.state().leavers) === JSON.stringify(keep) && !K.R.forced.includes("leavers")
+      && await K.restore(Object.assign({}, want, { leavers: { "b@example.test": { surname: "Bee" } } }), "newer") && Object.keys(K.state().leavers).join() === "b@example.test" && K.R.forced.includes("leavers"));
     const pre = srv.st.rows.find(x => x.reason === "Before a restore");
     t("…after a cloud snapshot of what it replaces", !!pre && pre.summary.pupils === 1 && pre.kind === "action");
     const C = mkSnapApp(page(srv), { s: EMPTY(), confirm: m => !/FAILED/.test(m) });
@@ -4776,9 +4794,9 @@ function v210Tests() {
   w = W({ ao: { _term: "Spring", sp1: { "Zed@Example.test": "Chess" } } }); w.clearLeft(["ZED@example.test"]); t("capitals make no difference", !Object.keys(w.ao.sp1).length && w.left().length === 0);
   w = W({ ado: { ["3|" + e("zed")]: "__UNASSIGNED__" }, res: [], ao: {} }); t("marked unassigned is not a place, so not listed", w.left().length === 0);
 
-  t("removing a pupil clears what is to come", has("pupils.splice(pidx,1);clearFutureEntries([p.email]);saveAll();"));
+  t("removing a pupil clears what is to come", has("pupils.splice(pidx,1);clearFutureEntries([p.email]);rememberLeavers([p]);saveAll();"));
   const im = src.slice(src.indexOf("function doPupilImport("), src.indexOf("function doPupilImport(") + 9000);
-  t("a full import offers to, only for the pupils it removed", /leaversWithEntries\(\)\.filter\(l=>leftNow\.some\(/.test(im) && im.indexOf("clearFutureEntries(leftOn") > im.indexOf("pupils=[...existingPupilMap.values()];invalidateCaches();"));
+  t("a full import offers to, only for the pupils it removed", /leaversWithEntries\(\)\.filter\(l=>leftNow\.some\(/.test(im) && im.indexOf("clearFutureEntries(leftOn") > im.indexOf("pupils=[...existingPupilMap.values()];rememberLeavers(leftNow);"));
   t("deleting everything is left to the health check alone, and it says so", (src.match(/cleanupPupilAllocations\(/g) || []).length === 2 && has('"Remove every trace"));') && !has("Remove all orphan references"));
 
   if (!BK) { skip++; console.log("  SKIP  no backup — real leavers"); return; }
@@ -4791,6 +4809,59 @@ function v210Tests() {
   t("real data: every leaver's Saturdays to come are cleared", did === n && R.left().length === 0, real.length + " pupils, " + n + " places");
   t("real data: every autumn Saturday, for everyone, is unchanged, and so are the registers", snap((x, i) => past(i)) === b1 && JSON.stringify(R.att) === at);
   t("real data: nobody on the roster changes", snap((x, i) => !past(i) && on.has(x)) === b2);
+}
+
+async function v211Tests() {
+  S("v211 — Pupils who have left keep their name on past registers, and nothing more");
+  const D = [["12/12/2026", "A2"], ["09/01/2027", "Sp1"], ["16/01/2027", "Sp1"]].map(([full, half]) => ({ full, label: full, half }));
+  const e = x => x + "@example.test", P = (x, o) => Object.assign({ email: e(x), yg: "Year 10", forename: x, pref: "", surname: "Sample" + x, house: "K", tutor: "ZZZ", status: "Boarder", med: "private", diet: "private", contacts: [{ email: "x@y.test" }] }, o);
+  const W = o => { const w = ENG(Object.assign({ acts: [{ n: "Golf", cap: 5, di: [0, 1, 2] }], dates: D, pupils: [P("ann")], fd: [], res: [], ao: {}, today: 20270110,
+    ado: { ["0|" + e("ann")]: "Golf", ["0|" + e("zed")]: "Golf", ["2|" + e("zed")]: "Golf" }, att: { ["0|Golf|" + e("zed")]: { a: "present", b: "" }, ["0|Golf|" + e("yan")]: { a: "", b: "" }, ["0|Go|lf|" + e("xia")]: "present" } }, o)); w.fresh(); return w; };
+
+  let w = W(); w.remember([P("Zed", { email: "Zed@Example.test" })]);
+  t("name, year, house and tutor are kept, and nothing medical or about parents", JSON.stringify(Object.keys(w.leavers[e("zed")]).sort()) === '["forename","house","pref","surname","tutor","yg"]' && w.leavers[e("zed")].surname === "SampleZed");
+  t("they can be found by name, marked Left", w.find("ZED@example.test").status === "Left" && w.find(e("zed")).hasLeft === true && w.find(e("ann")).status === "Boarder");
+  t("…but are still not on the roster, so are never given a place", w.roster(e("zed")) === null);
+  t("a past register names them", w.onDate("Golf", 0).map(p => p.name).sort().join() === "Zed SampleZed,ann Sampleann", w.onDate("Golf", 0).map(p => p.name).join());
+  t("the whole-school list has them on a Saturday gone by, not one to come", w.leftOn([0]).length === 1 && w.leftOn([2]).length === 0 && w.leftOn([0])[0].email === e("zed"));
+  t("the counts do not change", JSON.stringify(w.perDay()) === JSON.stringify(W().perDay()));
+  t("they are still on the list to be cleared, by name", w.left().length === 1 && w.label(e("zed")) === "Zed SampleZed (" + e("zed") + ")" && w.label("q@example.test") === "q@example.test");
+  t("an address like a built-in word finds nobody", w.find("constructor") === null && w.find("") === null);
+
+  w = W(); w.remember([P("ann"), P("wes", { email: "" }), P("vic", { email: "*" }), { email: e("una") }]);
+  t("not kept: someone still on the roster (a duplicate deleted), no email, or no name", Object.keys(w.leavers).length === 0);
+  w = W({ leavers: { [e("ann")]: { surname: "Old" }, [e("zed")]: { surname: "Zee" } } }); w.remember([]);
+  t("someone who comes back is dropped from the list", Object.keys(w.leavers).join() === e("zed") && w.emptied.length === 0);
+  w = W({ leavers: { [e("ann")]: { surname: "Old" } } }); w.remember([]); t("…and when that empties it, the save is allowed through", w.emptied.join() === "leavers");
+
+  w = W(); t("without a name: anyone allocated or marked, but not a blank mark", w.unnamed().sort().join() === [e("xia"), e("zed")].join(), w.unnamed().join());
+  t("an old backup names only those people", w.nameFrom([P("zed"), P("ann"), P("nobody"), null]) === 1 && Object.keys(w.leavers).join() === e("zed") && w.unnamed().join() === e("xia"));
+  t("…one without them, or without pupils, changes nothing", w.nameFrom([P("ann")]) === 0 && w.nameFrom(undefined) === 0 && Object.keys(w.leavers).length === 1);
+  w = W({ pupils: [P("ann", { altEmails: [e("zed"), e("xia")] })] }); t("somebody's other email is not a person who has left", w.unnamed().length === 0);
+
+  // Every way off the roster, and every place it must be saved.
+  t("the cross, incomplete records, a full import and Clear All all keep the name", (src.match(/rememberLeavers\(/g) || []).length === 7);
+  const engine = grab("function runAllocEngineV12(keep,dry){", "\r\n}\r\n", "engine");
+  t("the allocation engine, counts and clean-up never look at leavers", !/findPupilOrLeaver|leavers/.test(engine) && !/OrLeaver/.test(grab("function _countsOnDate(", "\r\n", "_countsOnDate")) && !/OrLeaver/.test(grab("function clearFutureEntries(", "\r\n}", "clearFutureEntries")));
+  t("saved, loaded, backed up and restored with everything else", has('_loadKey("leavers"') && has('_lsSet("lex12-leavers"') && has("acts,staff,sa,pupils,leavers,dates,priorYTD,") && has("leavers=data.leavers;") && has('["leavers",!!(data.leavers'));
+  t("the staff register, its attendance grid and the staff lists use the name", (src.match(/findPupilOrLeaver\(/g) || []).length === 11, String((src.match(/findPupilOrLeaver\(/g) || []).length));
+
+  // Through the real sync code. The cloud has never heard of this list.
+  const Z = { surname: "Zee" }, Y = { surname: "Wye" }, srv = mkServer({ acts: ACTS0 });
+  const open1 = async () => { const x = mkClient(srv, mkLS()); x.loadLocalOnly({}); await x.load(); return x; };   // as LEX starts: baseline first, then the cloud
+  const a = await open1(), b = await open1();
+  const n0 = srv.log.length; await b.push(); t("until someone leaves, nothing is written", srv.log.slice(n0).every(l => l.startsWith("GET")));
+  a.leavers = { [e("zed")]: Z }; await a.push();
+  t("the first name kept reaches the cloud", JSON.stringify(srv.get("leavers")) === JSON.stringify({ [e("zed")]: Z }));
+  b.leavers = { [e("yan")]: Y }; await b.push(); await a.load();
+  t("two devices each removing someone: both names are kept", Object.keys(srv.get("leavers")).sort().join() === [e("yan"), e("zed")].join() && Object.keys(a.leavers).length === 2);
+  const c = await open1(); t("a device opened later has them", Object.keys(c.leavers).length === 2);
+  c.leavers = {}; await c.push(); t("an empty list never overwrites a full one by accident", Object.keys(srv.get("leavers")).length === 2);
+
+  if (!BK) { skip++; console.log("  SKIP  no backup — real leavers' names"); return; }
+  const cl = x => JSON.parse(JSON.stringify(x)), R = ENG({ acts: BK.acts, pupils: BK.pupils.slice(3), dates: BK.dates, fd: cl(BK.formData), ao: cl(BK.allocOverrides), ado: cl(BK.allocDateOverrides), res: cl(BK.allocRes || []), att: cl(BK.attendance || {}), today: 20261224 });
+  R.fresh(); const u0 = R.unnamed().length, c0 = JSON.stringify(R.perDay()), got = R.nameFrom(BK.pupils); R.fresh();
+  t("real data: three pupils taken off are named again from the backup, and no count moves", got >= 1 && got <= 3 && R.unnamed().length === u0 - got && JSON.stringify(R.perDay()) === c0, got + " named of " + u0);
 }
 
 // ── summary ──────────────────────────────────────────────────────────────────
@@ -4863,6 +4934,8 @@ function v210Tests() {
   catch (e) { fail++; failures.push("v209 → the tests threw: " + e.message); console.log("  FAIL  the v209 tests threw — " + (e.stack || e)); }
   try { v210Tests(); }
   catch (e) { fail++; failures.push("v210 → the tests threw: " + e.message); console.log("  FAIL  the v210 tests threw — " + (e.stack || e)); }
+  try { await v211Tests(); }
+  catch (e) { fail++; failures.push("v211 → the tests threw: " + e.message); console.log("  FAIL  the v211 tests threw — " + (e.stack || e)); }
   try { await v186Tests(); }
   catch (e) { fail++; failures.push("v186 → the tests threw: " + e.message); console.log("  FAIL  the v186 tests threw — " + (e.stack || e)); }
   try { await blockTests(); }
