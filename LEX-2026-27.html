@@ -13,7 +13,7 @@
 // banner on every screen. After a reload into a current copy the list is shown, not lost.
 (function(W){
   'use strict';
-  var V=203;                                    // = CURRENT_VERSION without the "v" (lex-tests checks)
+  var V=204;                                    // = CURRENT_VERSION without the "v" (lex-tests checks)
   var JKEY='lex12-blockedwrites',MAXJ=300;
   var AUDIT=/\/rest\/v1\/(lex_log|lex_signins)(\?|$)/;   // the database records the version, never refuses
   var NOISE=/-(presence|appversion|synctest)/;           // lex_data keys that are nobody's edits
@@ -691,6 +691,37 @@ label.field-label{font-size:11px;font-weight:500;color:var(--text2);display:bloc
   .page-header h2{font-size:16px;}
 }
 
+/* v204: LEX's own bar on phones and small tablets. It was one fixed row that could not wrap, twice
+   the width of an iPhone, so every admin page slid sideways into empty space (and the phone zoomed
+   out to fit it). Now: one short row that scrolls away with the page, the less-used buttons behind
+   "More", and only the row of tabs stays put. */
+.tb-more{display:flex;align-items:center;gap:8px;margin-left:8px;}
+.topbar-right .tb-menu{display:none;}
+.topbar .badge,.topbar .term-badge{white-space:nowrap;}
+@media(max-width:1500px){.topbar-meta{display:none;}}
+@media(max-width:1180px){
+  .topbar{position:static;height:auto;min-height:42px;flex-wrap:wrap;gap:6px;padding:5px 12px;}
+  .logo-text{white-space:nowrap;}
+  .nav{top:0;}
+  .topbar-right .tb-menu{display:inline-flex;}
+  .tb-more{display:none;}
+  .topbar.open .tb-more{display:flex;flex-wrap:wrap;flex-basis:100%;margin:0;padding:4px 0;}
+  .topbar.open .topbar-right{flex-wrap:wrap;justify-content:flex-end;}
+  .topbar.open .topbar-right .badge,.topbar.open .topbar-right .term-badge{display:inline-flex;}
+}
+@media(max-width:600px){
+  .logo-text{font-size:11px;}
+  .topbar:not(.open) .tb-prefs{display:none;}
+  .main:has(.cal-scroll) .page-header p{display:none;}   /* room for the calendar */
+  /* Activities calendar: name then dates. Type, capacity, venue, session, cost and transport need a wider screen. */
+  .actcal .ac-row>*:nth-child(n+2):nth-child(-n+7){display:none;}
+  .main:has(.cal-scroll) .page-header{margin-bottom:8px;}
+  .main:has(.cal-scroll) .mb-16{margin-bottom:8px;}
+  .main select{max-width:100%;}
+}
+.cal-filters{margin-bottom:8px;}
+.cal-filters>summary{cursor:pointer;font-size:12px;font-weight:600;color:var(--accent);padding:6px 0;}
+
 /* v201: one-tap register marking */
 .reg-tap{display:inline-flex;gap:4px;vertical-align:middle;}
 .reg-tap button{width:40px;height:36px;padding:0;border:1px solid var(--border2);border-radius:6px;background:var(--surface);color:var(--text2);font:700 16px/1 var(--font);cursor:pointer;}
@@ -1229,7 +1260,7 @@ function buildExcelFilterPopup(opts){
 //   SYSTEM_YEAR_LABEL = "2026-27"
 //   PLANNING_YEAR_MODE = true  (shows yellow "Planning Year — not yet active" banner)
 //   LS_PREFIX = "lex12-"
-const CURRENT_VERSION = 'v203';
+const CURRENT_VERSION = 'v204';
 const DEBUG=false; // v121: gate verbose logs; console.error/warn stay live
 function dlog(){ if(DEBUG){ try{ console.log.apply(console,arguments); }catch(_){} } }
 // ── Admin allow-list (v109) ───────────────────────────────
@@ -6136,7 +6167,10 @@ function renderTopbar(){
         }
       },"💾 Save now"),
       h("span",{className:"term-badge"},termLabel()),
-      h("button",{style:{background:"transparent",border:"1px solid var(--border2)",borderRadius:"var(--radius-sm)",padding:"4px 9px",cursor:"pointer",fontSize:"14px",color:"var(--text2)"},title:"Preferences",onClick:togglePrefPanel},"🎨"),
+      h("button",{className:"tb-prefs",style:{background:"transparent",border:"1px solid var(--border2)",borderRadius:"var(--radius-sm)",padding:"4px 9px",cursor:"pointer",fontSize:"14px",color:"var(--text2)"},title:"Preferences",onClick:togglePrefPanel},"🎨"),
+      h("button",{className:"tb-menu btn btn-ghost btn-sm","aria-expanded":"false",onClick:e=>{const on=bar.classList.toggle("open");e.currentTarget.setAttribute("aria-expanded",String(on));}},"More")),
+    // v204: on a phone or small tablet these sit behind "More" (.tb-more)
+    h("div",{className:"tb-more"},
       h("a",{href:"?view=timetable",target:"_blank",style:{fontSize:"11px",color:"var(--purple)",textDecoration:"none",padding:"4px 8px",border:"1px solid var(--purple)",borderRadius:"4px",whiteSpace:"nowrap"}},"Pupil view ↗"),
       h("a",{href:"#staff",style:{fontSize:"11px",color:"var(--accent)",textDecoration:"none",padding:"4px 8px",border:"1px solid var(--accent)",borderRadius:"4px",whiteSpace:"nowrap"}},"Staff view ↗"),
       window.__LEX_USER__?h("span",{style:{fontSize:"10px",color:"var(--text3)",whiteSpace:"nowrap",marginLeft:"4px"},title:window.__LEX_USER__.email},_lexUserAcro()||window.__LEX_USER__.email):null,
@@ -6171,6 +6205,8 @@ function renderNav(){
     }
     },h("span",{className:"nav-icon"},t.icon),t.l+(t.id==="admin"&&adminMode?" 🔓":"")));
   });
+  // v204: each redraw put the row of tabs back to the left, hiding the open one on a phone
+  requestAnimationFrame(()=>{const on=nav.querySelector(".on");if(on)nav.scrollLeft=on.offsetLeft-(nav.clientWidth-on.offsetWidth)/2;});
   return nav;
 }
 
@@ -6982,18 +7018,25 @@ function renderActCal(el){
   // school laptop.
   const _pdCount={};Object.entries(allocDateOverrides).forEach(([k,v])=>{const key=k.slice(0,k.indexOf("|"))+"\u0001"+v;_pdCount[key]=(_pdCount[key]||0)+1;});
   const _saKeys={};Object.keys(sa).forEach(k=>{const d=k.slice(0,k.indexOf("|"));(_saKeys[d]=_saKeys[d]||[]).push(k);});
+  // v204: on a small screen the filters fold into one line, or they fill half of it
+  const _small=typeof matchMedia==="function"&&matchMedia("(max-width:600px),(max-height:500px)").matches;
+  const _fHost=_small?h("details",Object.assign({className:"cal-filters"},window._actCalFiltersOpen?{open:""}:{})):el;
+  if(_small){
+    _fHost.addEventListener("toggle",()=>{window._actCalFiltersOpen=_fHost.open;document.querySelectorAll(".cal-scroll").forEach(_fitCalScroll);});
+    el.appendChild(_fHost);
+  }
   // v185: names or counts only in each date cell.
   const _viewBar=h("div",{className:"flex mb-8",style:{gap:"6px",alignItems:"center",fontSize:"12px",color:"var(--text2)"}},"Staff in each date:");
   [[false,"Names and count"],[true,"Count only"]].forEach(([v,l])=>_viewBar.appendChild(h("button",{className:"btn btn-sm "+(_actCalCountsOnly===v?"btn-primary":"btn-ghost"),onClick:()=>{
     _actCalCountsOnly=v;try{localStorage.setItem("lex12-actcal-counts",v?"1":"0");}catch(_){}
     const m=document.querySelector(".main");if(m){m.innerHTML="";renderActCal(m);}}},l)));
-  el.appendChild(_viewBar);
+  _fHost.appendChild(_viewBar);
   // v192: narrow by term and year, now there are 130+ activities and a year of dates.
   const _rerender=()=>{const m=document.querySelector(".main");if(m){m.innerHTML="";renderActCal(m);}};
   let _acTerm=_actCalPref("term");
   if(!_acTerm||(_acTerm!=="__ALL__"&&!_termsPresent().includes(_acTerm)))_acTerm=allocTerm()||_currentTermGuess();
   const _termBar=buildTermQuickBar(_acTerm,v=>{_actCalPref("term",v);_rerender();});
-  if(_termBar)el.appendChild(_termBar);
+  if(_termBar)_fHost.appendChild(_termBar);
   const _years=[...new Set([].concat(...acts.map(a=>[..._actYearSet(a)])))].filter(n=>n>=7&&n<=13).sort((x,y)=>x-y);
   let _acYear=_actCalPref("yg")||"__ALL__";if(_acYear!=="__ALL__"&&!_years.includes(+_acYear))_acYear="__ALL__";
   const _sortedDIs=_visibleDateIndices(_acTerm);
@@ -7010,9 +7053,10 @@ function renderActCal(el){
     yb.appendChild(mk("__ALL__","All"));
     yb.appendChild(h("span",{style:{fontSize:"10px",color:"var(--text3)",marginLeft:"4px"}},
       _shownActs.length+" of "+acts.length+" activities"+(_acYear!=="__ALL__"?" open to Y"+_acYear:"")+(_acTerm!=="__ALL__"?" running in "+_acTerm:"")+(_acQ?" matching “"+_acQ+"”":"")));
-    el.appendChild(yb);
+    _fHost.appendChild(yb);
   }
-  el.appendChild(_actSearchBox(window._actCalSearch,v=>{window._actCalSearch=v;
+  if(_small)_fHost.insertBefore(h("summary",null,"Filter and search · "+[_acTerm==="__ALL__"?"Whole year":_acTerm,_acYear==="__ALL__"?"All years":"Y"+_acYear].concat(_acQ?["“"+_acQ+"”"]:[]).join(" · ")+" · "+_shownActs.length+" activities"),_fHost.firstChild);
+  _fHost.appendChild(_actSearchBox(window._actCalSearch,v=>{window._actCalSearch=v;
     const m=document.querySelector(".main");if(m){m.innerHTML="";renderActCal(m);_refocusActSearch(m);}}));
 
   // Group sorted date indices by half-term for column group headers
@@ -7026,12 +7070,12 @@ function renderActCal(el){
   const _htBoundary=new Set(_htGroups.map(g=>g.dis[0]));
 
   const wrap=h("div",{className:"table-wrap scroll-table cal-scroll",style:{overflowX:"auto"}});_fitCalScroll(wrap);
-  const tbl=h("table",null);
+  const tbl=h("table",{className:"actcal"});
 
   // ── Two-row thead ───────────────────────────────────────────────
   // Row 1: fixed columns (rowspan=2) + half-term group labels + Notes (rowspan=2)
   const _thFix=(w,extra)=>{const s={minWidth:w,padding:"3px 5px",fontWeight:600,fontSize:"11px",textAlign:"center",verticalAlign:"middle",whiteSpace:"nowrap",background:"var(--surface2)",borderBottom:"1px solid var(--border)"};return Object.assign(s,extra||{});};
-  const hr1=h("tr");
+  const hr1=h("tr",{className:"ac-row"});
   hr1.appendChild(h("th",{className:"sticky-lt",rowspan:"2",style:_thFix("130px",{textAlign:"left",zIndex:4})},"Activity"));
   hr1.appendChild(h("th",{rowspan:"2",style:_thFix("28px")},"Type"));
   hr1.appendChild(h("th",{rowspan:"2",style:_thFix("34px")},"Cap"));
@@ -7077,7 +7121,7 @@ function renderActCal(el){
   const countByActDate=getCountPerActDate();
 
   sortedActs.forEach(a=>{
-    const col=gc(a.n);const tr=h("tr",null);
+    const col=gc(a.n);const tr=h("tr",{className:"ac-row"});
 
     // Activity name — sticky, badge moved to Type column
     const nameTd=h("td",{className:"sticky-l",style:{fontWeight:600,verticalAlign:"top",padding:"3px 6px",whiteSpace:"normal",minWidth:"130px",maxWidth:"180px",overflowWrap:"anywhere"}});   // v196: long names wrap
@@ -8268,7 +8312,7 @@ function renderAllocRun(el){
   if(allocRes&&allocRes.length>0){
     const s1Res=allocRes.filter(r=>r.half===_h1());
     const s2Res=allocRes.filter(r=>r.half===_h2());
-    const statsRow=h("div",{style:{display:"grid",gridTemplateColumns:"1fr 1fr",gap:"16px",marginBottom:"16px"}});
+    const statsRow=h("div",{style:{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(100%,300px),1fr))",gap:"16px",marginBottom:"16px"}});
     [[_h1(),halfLabel(_h1()),s1Res,halfColor(_h1())],[_h2(),halfLabel(_h2()),s2Res,halfColor(_h2())]].forEach(([half,label,res,col])=>{
       if(!res.length)return;
       const st={s1c:res.filter(r=>r.lvl===1).length,s2c:res.filter(r=>r.lvl===2).length,s3c:res.filter(r=>r.lvl===3).length,um:res.filter(r=>!r.alloc).length,ov:res.filter(r=>r.isOverride).length};
@@ -8798,7 +8842,7 @@ function renderAllocResults(el){
   rt.appendChild(rb);rw.appendChild(rt);rc.appendChild(rw);el.appendChild(rc);
   el.appendChild(h("div",{className:"flex",style:{gap:"16px",marginTop:"8px",flexWrap:"wrap",alignItems:"center"}},
     h("div",{className:"alert alert-info",style:{fontSize:"11px",flex:1,marginBottom:0}},"Click Year, House, S1/S2 Alloc headers for Excel-style filters. Override dropdowns auto-update allocation instantly. Per-date overrides visible in Results by Date tab. The S1/S2 Alloc columns summarise the pupil's effective allocation across every date in that half."),
-    h("div",{style:{display:"flex",gap:"12px",alignItems:"center",fontSize:"11px",color:"var(--text2)",flexShrink:0,flexWrap:"wrap"}},
+    h("div",{style:{display:"flex",gap:"12px",alignItems:"center",fontSize:"11px",color:"var(--text2)",minWidth:0,flexWrap:"wrap"}},
       h("div",{style:{display:"flex",alignItems:"center",gap:"4px"}},
         h("div",{style:{width:"14px",height:"14px",background:"var(--purple-soft)",border:"1px solid var(--purple)",borderRadius:"3px"}}),
         h("span",null,"Half-term override")
