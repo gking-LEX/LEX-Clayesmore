@@ -738,7 +738,7 @@ const V162 = (w) => new Function("dates", "allocDateOverrides", "allocRes", "act
   t("central rows are not treated as hidden places", !M.some(m => m.email === "e@c.com"));
 }
 {
-  const eng = grab("function runAllocEngineV12(){", "\r\n}\r\n", "runAllocEngineV12");
+  const eng = grab("function runAllocEngineV12(keep,dry){", "\r\n}\r\n", "runAllocEngineV12");
   t("engine skips a year group choosing in a prescribed half", eng.includes("allocPrescribedChoiceScan(half,remaining)") && eng.includes('centralReason:"prescribed half"'));
   t("engine gives no place to a pupil out of school all half", eng.includes("_cv.every(_isOutOfSchool)") && eng.includes('centralReason:"out of school"'));
   t("second-half demand no longer borrows first-half choices", eng.includes('(p.s2c1||"")') && !eng.includes('(p.s2c1||p.c1||"")'));
@@ -769,6 +769,11 @@ S("v163 — Turning per-date moves into half-term overrides");
       grab("function _diHasHappened(di,todayYmd){", "\r\n}", "_diHasHappened"),
       grab("function allocRegisterSaysOnDate(email,di){", "\r\n}", "allocRegisterSaysOnDate"),
       grab("function allocConvertibleMoves(){", "\r\n}", "allocConvertibleMoves"),
+      grab("function getEffectiveAllocOnDate(ne,di,engMap){", "\r\n}", "getEffectiveAllocOnDate"),
+      grab("function buildEngMap(){", "\r\n}", "buildEngMap"),
+      grab("function _pastPlan(halves,emails){", "\r\n}", "_pastPlan"),   // v206
+      grab("function _keepPast(before){", "\r\n}", "_keepPast"),
+      "let _engMapCache=null,_pendingOvrDel={},supaClient=null;const _touchedOvrKeys=new Set();function _savePendingOvrDel(){}function saveLocal(){}function dateOvrWriteMany(r){return Promise.resolve(r.map(()=>true));}",
       grab("function allocApplyConversions(list){", "\r\n}", "allocApplyConversions")
     ].join("\n") + "\nreturn {allocConvertibleMoves,allocApplyConversions,allocOverrides,allocDateOverrides,queued,pushed,snaps,_sameAllocValue,_diHasHappened,allocRegisterSaysOnDate};")(
     w.dates, w.ado, w.ao || {}, w.res, w.acts, w.att || {}, w.today || 20260601);
@@ -994,7 +999,16 @@ var ENG_SRC = [
   grab("function allocPriorHalves(fd,half,runRows,engMap){", "\r\n}", "allocPriorHalves"),
   grab("function _allocBeats(s,h,a){", "\r\n}", "_allocBeats"),
   grab("function _preRunBackup(){", "\r\n}", "_preRunBackup"),
-  grab("function runAllocEngineV12(){", "\r\n}\r\n", "runAllocEngineV12")
+  // v206: places are protected
+  grab("function buildEngMap(){", "\r\n}", "buildEngMap"),
+  grab("function _diHasHappened(di,todayYmd){", "\r\n}", "_diHasHappened"),
+  grab("function _halfStarted(half,todayYmd){", "\r\n}", "_halfStarted"),
+  grab("function _canKeepPlace(r,half,anyChoice){", "\r\n}", "_canKeepPlace"),
+  grab("function _pastPlan(halves,emails){", "\r\n}", "_pastPlan"),
+  grab("function _keepPast(before){", "\r\n}", "_keepPast"),
+  grab("function allocReallocateMoves(){", "\r\n}", "allocReallocateMoves"),
+  grab("let _allocLastRun=null;", "\r\n}", "_allocRunSummary"),
+  grab("function runAllocEngineV12(keep,dry){", "\r\n}\r\n", "runAllocEngineV12")
 ].join("\n");
 var ENG = (w) => new Function("W", `
   let acts=W.acts,pupils=W.pupils||[],dates=W.dates,formData=W.fd,allocOverrides=W.ao||{},
@@ -1010,8 +1024,15 @@ var ENG = (w) => new Function("W", `
   function takeSnapshot(l){return W.onSnap?W.onSnap(l,allocRes):undefined;} function saveAll(){} function invalidateCaches(){}
   function confirm(){return !!W.confirmOk;} function toast(){}
   function autoRealloc(m){reruns.push(m);}
+  // v206: "today" is before every date unless a test says otherwise; per-date writes are recorded.
+  function _todayYmd(){return W.today||20000101;} function saveLocal(){} function updateSyncBadge(){}
+  let _pendingOvrDel={},syncStatus="",supaClient=null;const _touchedOvrKeys=new Set(),sent=[];
+  function _savePendingOvrDel(){} function dateOvrWriteMany(rows){sent.push(...rows);return Promise.resolve(rows.map(()=>true));}
   ${ENG_SRC}
   return {run(){runAllocEngineV12();return {res:allocRes,log:allocLog,wl:waitingList};},
+    go(keep){runAllocEngineV12(keep);return {res:allocRes,log:allocLog,wl:waitingList,run:_allocLastRun};},
+    moves:allocReallocateMoves,summary:_allocRunSummary,plan:_pastPlan,pin:_keepPast,sent,get res(){return allocRes;},get ado(){return allocDateOverrides;},
+    on(ne,di){_engMapCache=null;return getEffectiveAllocOnDate(ne,di,buildEngMap());},
     get ao(){return allocOverrides;},reruns,actions,_formTimestampMs,_allocBeats,allocPriorHalves,
     allocOverrideReason,setAllocOverrideReason,clearHalfOverride,overrideWantsReason,_halfOverrideKey};`)(w);
 {
@@ -2392,9 +2413,9 @@ async function p0v175Tests() {
   t("the unreachable-cloud branch no longer loads local storage over the tab", !P0_UNREACHABLE.split("\r\n").filter(l => !l.trim().startsWith("//")).join("\n").includes("loadLocal("));
   t("the Run button goes through the stale check", has('onClick:async()=>{if(!(await runAllocationChecked(false)))return; // v175'));
   t("automatic re-runs go through it too", has("    if(!(await runAllocationChecked(true)))return; // v175"));
-  t("the engine is called from one place only: the checked runner", (src.match(/runAllocEngineV12\(\)/g) || []).length === 2
-    && grab("async function runAllocationChecked(auto){", "\r\n}", "runAllocationChecked").includes("  runAllocEngineV12();"));
-  t("the engine no longer takes its snapshot after the run", !grab("function runAllocEngineV12(){", "\r\n}\r\n", "runAllocEngineV12").includes('takeSnapshot("Pre-run backup")'));
+  t("the engine is called from one place only: the checked runner", (src.match(/runAllocEngineV12\(/g) || []).length === 3 && has('const d=runAllocEngineV12("started",true);if(!d)return null;')
+    && grab("async function runAllocationChecked(auto,everyone){", "\r\n}", "runAllocationChecked").includes('  runAllocEngineV12(everyone?"started":"all");'));
+  t("the engine no longer takes its snapshot after the run", !grab("function runAllocEngineV12(keep,dry){", "\r\n}\r\n", "runAllocEngineV12").includes('takeSnapshot("Pre-run backup")'));
 }
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -2892,7 +2913,7 @@ var SNAP_SRC = [
   grab("async function snapshotsLoad(limit){", "\r\n}", "snapshotsLoad"),
   grab("async function snapshotData(id){", "\r\n}", "snapshotData"),
   grab("async function _restoreFullBackup(data,label){", "\r\n}", "_restoreFullBackup"),
-  grab("async function runAllocationChecked(auto){", "\r\n}", "runAllocationChecked")
+  grab("async function runAllocationChecked(auto,everyone){", "\r\n}", "runAllocationChecked")
 ].join("\n");
 var mkSnapServer = () => {
   const st = { rows: [], missing: false, down: false, hideDaily: false, clock: Date.parse("2026-10-05T07:00:00Z"), posts: 0, gets: 0, reqs: 0 };
@@ -3091,7 +3112,7 @@ async function v179Tests() {
     t("…taken before anything is changed", before('snapshotBeforeAction("a set-list import")', "blocksCommit(rows)")
       && before('snapshotBeforeAction("“Archive & Start New Term”")', "acts=[];dates=[];sa={};")
       && before('snapshotBeforeAction("a restore")', "if(Array.isArray(data.acts))acts=data.acts;")
-      && before("_snapshotBeforeRun(auto)", "  runAllocEngineV12();")
+      && before("_snapshotBeforeRun(auto)", "  runAllocEngineV12(")
       && before('snapshotBeforeAction("clearing all consent")', "    consentMap={};"));
     t("the backup file restore uses the same path", has('      await _restoreFullBackup(data,"backup file"); // v179'));
     t("the download and the cloud copies are built by one function", has("const payload=_fullBackupPayload(true); // v179"));
@@ -3694,7 +3715,7 @@ function v189Tests() {
 
     t("the term card is on Paste Responses and Run Allocation", src.split("el.appendChild(_allocTermCard());").length - 1 === 2);
     t("Clear All Responses now reaches the cloud (allowed past the empty-save guard, then saved)", has('formData=[];\r\n    _allowEmptySave("formdata");saveAll();toast("Form data cleared");'));
-    t("Clear Results clears this term's results only", has("allocRes=(allocRes||[]).filter(r=>r&&!_fh.includes(r.half));if(!allocRes.length)allocRes=null;"));
+    t("Clear Results is gone: it dropped every place at one click (v206)", !has('},"Clear Results"));'));
     t("a sync clash on the term setting is named in plain words", has('p==="_term"?"term being allocated"'));
 
     if (!BK) { skip++; console.log("  SKIP  no backup — real-data Spring run"); return; }
@@ -4390,6 +4411,119 @@ function v205Tests() {
   t("…and its totals still cover the whole year", sc.includes("const sumTotal=dates.length;"));
 }
 
+function v206Tests() {
+  S("v206 — Places are protected: a run moves nobody who has one, and never a past Saturday");
+  // Invented pupils. Sp1 = dates 0–2, Sp2 = date 3.
+  const D = [["09/01/2027", "Sp1"], ["16/01/2027", "Sp1"], ["23/01/2027", "Sp1"], ["27/02/2027", "Sp2"]].map(([full, half]) => ({ full, label: full, half }));
+  const A = () => [{ n: "Golf", cap: 1, di: [0, 1, 2, 3] }, { n: "Chess", cap: 5, di: [0, 1, 2, 3] }, { n: "Art", cap: 5, di: [0, 1, 2, 3] }];
+  const ppl = ["ann", "bea", "cat", "dan"].map(x => ({ email: x + "@example.test", yg: "Year 10", forename: x }));
+  const e = x => x + "@example.test";
+  const fd = (x, min, s1, s2) => ({ email: e(x), timestamp: "01/01/2027 10:0" + min + ":00", s1c1: s1[0] || "", s1c2: s1[1] || "", s1c3: "", s2c1: (s2 || [])[0] || "", s2c2: (s2 || [])[1] || "", s2c3: "" });
+  const W = (o) => ENG(Object.assign({ acts: A(), dates: D, pupils: ppl, ao: {}, ado: {}, fd: [fd("ann", 1, ["Golf", "Chess"]), fd("bea", 2, ["Golf", "Art"])] }, o));
+  const at = (E, x, half) => (E.res.find(r => r.email === e(x) && r.half === (half || "Sp1")) || {}).alloc || null;
+
+  let E = W(); E.go("all");
+  t("a first run places everyone as before", at(E, "ann") === "Golf" && at(E, "bea") === "Art");
+  let r = E.go("all");
+  t("a second run keeps every place and gives no new ones", r.run.kept === 2 && r.run.placed.length === 0 && at(E, "ann") === "Golf" && at(E, "bea") === "Art");
+  t("…and still records who missed Golf, once per pupil", r.wl.Golf && r.wl.Golf.length === 1 && r.wl.Golf[0].email === e("bea") && r.wl.Golf[0].choiceIndex === 0, JSON.stringify(r.wl));
+  t("…and why", E.res.find(x => x.email === e("bea") && x.half === "Sp1").whyNot[0].act === "Golf");
+
+  // The fault: an override onto a full activity used to bump whoever was last in the order.
+  E = W(); E.go("all"); E.ao.sp1 = { [e("cat")]: "Golf" }; r = E.go("all");
+  t("an override onto a full activity moves nobody else: it is one over", at(E, "cat") === "Golf" && at(E, "ann") === "Golf" && r.run.moved.length === 0);
+  const old = W({ ao: { sp1: { [e("cat")]: "Golf" } } }); old.go();
+  t("…where a run from nothing would have moved Ann (the old behaviour)", at(old, "ann") === "Chess");
+  t("the message says nobody was moved", E.summary() === "Nobody was moved.");
+
+  // Late responses fill what is left, even with an earlier time on the form.
+  const F = [fd("ann", 1, ["Golf", "Chess"]), fd("bea", 2, ["Golf", "Art"])];
+  E = W({ fd: F }); E.go("all"); F.push(fd("dan", 0, ["Golf", "Chess"])); r = E.go("all");
+  t("a late response is placed in what is left", at(E, "dan") === "Chess" && at(E, "ann") === "Golf" && r.run.placed.length === 1);
+  t("…and the message counts it", E.summary() === "Nobody was moved. 1 pupil given a place.");
+  F.splice(0, 2); r = E.go("all");
+  t("clearing the responses and pasting only the late ones loses no one's place", at(E, "ann") === "Golf" && at(E, "bea") === "Art" && r.run.kept === 3);
+
+  const P2 = ppl.slice(), F2 = [fd("ann", 1, ["Golf"]), fd("bea", 2, ["Art"])]; E = W({ fd: F2, pupils: P2 }); E.go("all"); F2.shift(); P2.shift(); F2.push(fd("dan", 3, ["Golf"])); E.go("all");
+  t("a pupil deleted from the roster gives their place back", at(E, "ann") === null && at(E, "dan") === "Golf");
+
+  // Changed choices.
+  const G = [fd("ann", 1, ["Golf"]), fd("bea", 2, ["Art"])];
+  E = W({ fd: G }); E.go("all"); G[1].s1c1 = "Chess"; r = E.go("all");
+  let row = E.res.find(x => x.email === e("bea") && x.half === "Sp1");
+  t("changed choices do not move a pupil; the run names them", at(E, "bea") === "Art" && r.run.changed.length === 1 && r.run.changed[0].email === e("bea"));
+  t("…and the place is not counted as one of their choices", row.lvl === 0 && row.st === "KEPT", JSON.stringify([row.lvl, row.st]));
+  G[1].s1c1 = ""; G[1].s2c1 = "Art"; E.go("all");
+  t("choices moved to the other half-term: the old place goes back", at(E, "bea") === null && at(E, "bea", "Sp2") === "Art");
+
+  // An activity that stops running.
+  const acts2 = A(); E = W({ acts: acts2 }); E.go("all"); acts2[2].di = [3]; r = E.go("all");
+  t("if their activity no longer runs they are placed again, and the message says so", at(E, "bea") !== "Art" && r.run.moved.length === 1 && /^1 pupil was moved/.test(E.summary()), E.summary());
+
+  // Past Saturdays. Today: 17 January, so two dates have gone.
+  E = W({ today: 20270117 }); E.go("all");
+  let before = E.plan(["Sp1"], [e("ann")]); E.ao.sp1 = { [e("ann")]: "Chess" }; let n = E.pin(before);
+  t("a half-term change after it has started leaves the past dates as they were", n === 2 && E.on(e("ann"), 0) === "Golf" && E.on(e("ann"), 1) === "Golf");
+  t("…and changes the rest", E.on(e("ann"), 2) === "Chess");
+  t("…sending those entries to the cloud", E.sent.length === 2 && E.sent.every(x => x.email === e("ann") && x.activity === "Golf"));
+  E.go("all"); t("…and the re-run that follows adds nothing", E.sent.length === 2 && E.on(e("ann"), 0) === "Golf");
+  delete E.ao.sp1[e("ann")]; E.go("all");
+  t("clearing it again leaves the past alone too", E.on(e("ann"), 0) === "Golf" && E.on(e("ann"), 1) === "Golf");
+  E = W({ today: 20270117, ado: { ["0|" + e("ann")]: "Walk" } }); E.go("all"); before = E.plan(["Sp1"], [e("ann")]); E.ao.sp1 = { [e("ann")]: "Chess" }; E.pin(before);
+  t("a date with its own entry keeps that entry", E.ado["0|" + e("ann")] === "Walk" && E.sent.length === 1);
+  E = W({ today: 20270117 }); E.go("all"); before = E.plan(["Sp1"], [e("dan")]); E.ao.sp1 = { [e("dan")]: "Art" }; E.pin(before);
+  t("a pupil who had nothing on a past date is not written onto its register afterwards", E.on(e("dan"), 0) === null && E.on(e("dan"), 2) === "Art");
+  E = W({ today: 20270109 }); E.go("all"); before = E.plan(["Sp1"], [e("ann")]);
+  t("the day itself is not past yet", Object.keys(before).length === 0);
+  const H = [fd("ann", 1, ["Golf"]), fd("bea", 2, ["Art"])]; E = W({ today: 20270117, fd: H }); E.go("all"); H[0].s1c1 = ""; E.go("all");
+  t("once a half-term has started, a place stays even if the choices are taken away", at(E, "ann") === "Golf");
+
+  // Re-allocate everyone.
+  const K = [fd("bea", 2, ["Golf", "Art"], ["Golf", "Art"])];
+  E = W({ fd: K }); E.go("all"); K.push(fd("ann", 1, ["Golf", "Chess"], ["Golf", "Chess"])); E.go("all");
+  t("Ann's form is earlier but came in late: Bea keeps Golf", at(E, "bea") === "Golf" && at(E, "ann") === "Chess");
+  const snap = JSON.stringify([E.res, E.ado, E.ao]); let m = E.moves();
+  t("the list shows who would move, and changes nothing", JSON.stringify([E.res, E.ado, E.ao]) === snap && m.length === 2 /* not Sp2: having missed Golf in Sp1, Bea is first in line there */ && m.some(x => x.ne === e("ann") && x.half === "Sp1" && x.from === "Chess" && x.to === "Golf" && x.toLvl === 1), JSON.stringify(m));
+  E.go("started"); t("going ahead does exactly what the list said", m.every(x => at(E, x.ne.split("@")[0], x.half) === (x.to || null)) && E.moves().length === 0);
+  const K2 = [K[0]]; E = W({ fd: K2, today: 20270110 }); E.go("all"); K2.push(K[1]); E.go("all"); m = E.moves();
+  t("a half-term that has started is left out of the list", m.length === 2 && m.every(x => x.half === "Sp2"));
+  E.go("started"); t("…and out of the run", at(E, "bea") === "Golf" && at(E, "bea", "Sp2") === "Art");
+  E = W({ ao: { sp1: { [e("bea")]: "Art" } } }); E.go("all");
+  t("overrides are not in the list", !E.moves().some(x => x.ne === e("bea") && x.half === "Sp1"));
+  t("no responses: no list", W({ fd: [] }).moves() === null);
+
+  // Wiring.
+  t("a run also checks that no other device has changed the places", /"dates","allocres"\]/.test(src));
+  t("every way of setting an override keeps the past dates", (src.match(/_keepPast\(_past\)/g) || []).length === 5, String((src.match(/_keepPast\(_past\)/g) || []).length));
+  t("only the button with the list re-allocates everyone", (src.match(/runAllocationChecked\(false,true\)/g) || []).length === 1 && grab("function _renderReallocPreview(el){", "\r\n}", "_renderReallocPreview").includes("runAllocationChecked(false,true)"));
+  t("the list is checked again before going ahead", has("if(JSON.stringify(now)!==JSON.stringify(pv.moves))"));
+  t("the capacity question says nobody else is moved", has("This adds one more; nobody else is moved."));
+
+  t("the per-date warning works for Spring too (it compared SP1 with Sp1)", has('.filter(i=>(dates[i]?.half||"S1")===half);\r\n            const maskingPdos=') && !has("halfKey=half.toUpperCase()"));
+  if (!BK) { skip++; console.log("  SKIP  no backup — real-data protection run"); return; }
+  const c = x => JSON.parse(JSON.stringify(x));
+  const world = today => ENG({ acts: BK.acts, pupils: BK.pupils, dates: BK.dates, fd: c(BK.formData), ao: c(BK.allocOverrides), ado: c(BK.allocDateOverrides), res: c(BK.allocRes || []), today });
+  const places = E2 => { const o = {}; E2.res.forEach(x => { if (x.alloc && !x.isOverride && x.st !== "CENTRAL") o[normE(x.email) + "|" + x.half] = x.alloc; }); return o; };
+  const normE = x => String(x || "").trim().toLowerCase();
+  const B0 = world(20261224), p0 = (B0.go("all"), places(B0)), halves = [...new Set(Object.keys(p0).map(k => k.split("|")[1]))].filter(h => ["Sp1", "Sp2", "A1", "A2", "S1", "S2"].includes(h));
+  B0.go("all"); t("real data: running again moves nobody", JSON.stringify(places(B0)) === JSON.stringify(p0), Object.keys(p0).length + " places");
+  // Move 40 pupils in turn onto the fullest activity of their half; nobody else may change, past or future.
+  const term = B0.go("all").res.filter(x => x.alloc && !x.isOverride && x.st !== "CENTRAL").slice(-40);
+  const mid = (() => { const h = term[0].half, ds = BK.dates.filter(d => d.half === h).map(d => { const q = d.full.split("/"); return +(q[2] + q[1] + q[0]); }).sort(); return ds[1] + 1; })();
+  let others = 0, pastMoved = 0, tried = 0;
+  const all = [...new Set(B0.res.map(x => normE(x.email)))], past = BK.dates.map((_, i) => i).filter(i => { const q = BK.dates[i].full.split("/"); return +(q[2] + q[1] + q[0]) < mid; });
+  term.filter((_, i) => i % 4 === 0).forEach(x => {
+    const w = world(mid); w.go("all"); const a0 = places(w), was = all.map(z => past.map(di => w.on(z, di)).join("~"));
+    const cnt = {}; Object.keys(a0).forEach(k => { if (k.endsWith("|" + x.half)) cnt[a0[k]] = (cnt[a0[k]] || 0) + 1; });
+    const to = Object.keys(cnt).filter(k => k !== x.alloc).sort((p1, p2) => cnt[p2] - cnt[p1])[0]; if (!to) return; tried++;
+    const pl = w.plan([x.half], [normE(x.email)]), hk = x.half.toLowerCase(); (w.ao[hk] = w.ao[hk] || {})[normE(x.email)] = to; w.pin(pl); w.go("all");
+    const a1 = places(w); Object.keys(a0).forEach(k => { if (!k.startsWith(normE(x.email) + "|") && a1[k] !== a0[k]) others++; });
+    all.forEach((z, i) => { if (past.map(di => w.on(z, di)).join("~") !== was[i]) pastMoved++; });
+  });
+  t("real data: overrides onto the fullest activity move nobody else", tried >= 5 && others === 0, tried + " tried, " + others + " others moved");
+  t("real data: and no past Saturday changes for anyone", past.length > 0 && pastMoved === 0, past.length + " past dates, " + pastMoved + " pupils changed");
+}
+
 // ── summary ──────────────────────────────────────────────────────────────────
 (async () => {
   try { await p0Tests(); }
@@ -4450,6 +4584,8 @@ function v205Tests() {
   catch (e) { fail++; failures.push("v204 → the tests threw: " + e.message); console.log("  FAIL  the v204 tests threw — " + (e.stack || e)); }
   try { v205Tests(); }
   catch (e) { fail++; failures.push("v205 → the tests threw: " + e.message); console.log("  FAIL  the v205 tests threw — " + (e.stack || e)); }
+  try { v206Tests(); }
+  catch (e) { fail++; failures.push("v206 → the tests threw: " + e.message); console.log("  FAIL  the v206 tests threw — " + (e.stack || e)); }
   try { await v186Tests(); }
   catch (e) { fail++; failures.push("v186 → the tests threw: " + e.message); console.log("  FAIL  the v186 tests threw — " + (e.stack || e)); }
   try { await blockTests(); }
