@@ -2241,7 +2241,7 @@ S("Structural integrity");
   console.log(`  version: ${ver}`);
   t("a version constant is present", !!ver);
   t("planning mode is off (live system)", /\nconst PLANNING_YEAR_MODE = false;/.test(src));
-  t("term label is a single constant", /const TERM_LABEL = "/.test(src));
+  t("the term label is worked out from the dates, not typed in (v197)", !/TERM_LABEL/.test(src) && !/=\s*"(Autumn|Spring|Summer) 20\d\d"/.test(src));
   t("no hard-coded previous term remains", !src.includes("Summer 2026"));
   // The site root forwards to the live file, keeping #staff / #pupil (old bookmarks used to open
   // last year's app). Fails at a year rollover until index.html points at the new year's file.
@@ -3178,7 +3178,7 @@ async function v181Tests() {
 
   // The real portal refresh: it runs from a timer and a visibilitychange listener that
   // outlive a switch to Admin, so it must do nothing off the portal.
-  const SR = grab("async function _staffDataRefresh(){", "\r\n}", "_staffDataRefresh");
+  const SR = "const window={scrollY:0,scrollTo(){}};\n" + grab("function _staffRedraw(){", "\r\n", "_staffRedraw") + "\n" + grab("async function _staffDataRefresh(){", "\r\n}", "_staffDataRefresh");   // v198: redraws through _staffRedraw
   const runSR = async (hash) => {
     const log = [];
     const f = new Function("location", "supaConnected", "supaClient", "document", "loadFromSupabase", "setStaffDataState", "isPublicTimetable", "isStaffView",
@@ -3216,7 +3216,7 @@ async function v182Tests() {
   t("the timetable does not send the staff presence heartbeat", !/if\(isPublicTimetable\(\)\)\{[^}]*startStaffPresence/.test(src));
 
   // The real refresh, on the timetable: loads, then redraws keeping the pupil's place.
-  const SR = grab("async function _staffDataRefresh(){", "\r\n}", "_staffDataRefresh");
+  const SR = "const window={scrollY:0,scrollTo(){}};\n" + grab("function _staffRedraw(){", "\r\n", "_staffRedraw") + "\n" + grab("async function _staffDataRefresh(){", "\r\n}", "_staffDataRefresh");   // v198: redraws through _staffRedraw
   {
     const log = [];
     const f = new Function("location", "supaConnected", "supaClient", "document", "loadFromSupabase", "setStaffDataState", "isPublicTimetable", "isStaffView",
@@ -3466,7 +3466,7 @@ async function v186Tests() {
   t("both tabs go through the gate", has('if(_pubDataGate(tabContent,"mine"))return; // v186') && has('if(_pubDataGate(tabContent,"browse"))return; // v186'));
 
   // The portal's state after a load: "fresh" only when the cloud was reached.
-  const SR = grab("async function _staffDataRefresh(){", "\r\n}", "_staffDataRefresh");
+  const SR = "const window={scrollY:0,scrollTo(){}};\n" + grab("function _staffRedraw(){", "\r\n", "_staffRedraw") + "\n" + grab("async function _staffDataRefresh(){", "\r\n}", "_staffDataRefresh");   // v198: redraws through _staffRedraw
   const runSR = async (status) => {
     const log = [];
     await new Function("location", "supaConnected", "supaClient", "document", "loadFromSupabase", "setStaffDataState", "isPublicTimetable", "isStaffView",
@@ -4138,6 +4138,97 @@ function v196Tests() {
   t("the Activities calendar's name column wraps", has('padding:"3px 6px",whiteSpace:"normal",minWidth:"130px",maxWidth:"180px",overflowWrap:"anywhere"'));
 }
 
+function v197Tests() {
+  S("v197 — the term follows the calendar; Weighting opens; name boxes measured in one pass");
+  // Invented dates, deliberately out of order.
+  const D = [{ full: "13/03/2027", half: "Sp2" }, { full: "12/09/2026", half: "A1" }, { full: "05/12/2026", half: "A2" }, { full: "09/01/2027", half: "Sp1" }, { full: "", half: "Sp1" }, { full: "26/06/2027", half: "S2" }];
+  const T = (dates, ao) => new Function("dates", "allocOverrides", `const SYSTEM_YEAR_LABEL="2026-27";function _todayYmd(){return 20261223;}
+    ${["function parseDateDmy(", "function sortedDateIndices(){", "function _termsPresent(){", "function allocTerm(){", "function _formHalves(){", "function nextLexDi(todayYmd){", "function termLabel(todayYmd){"].map(a => grab(a, "\r\n}", a)).join("\n")}
+    ${grab("function _termOfHalf(half){", "\r\n", "_termOfHalf")}
+    ${grab("function formTermName(){", "\r\n", "formTermName")}
+    return {nextLexDi,termLabel,formTermName};`)(dates, ao || {});
+  const W = T(D);
+  t("the next LEX date: today counts, whatever order dates are stored in", W.nextLexDi(20261204) === 2 && W.nextLexDi(20261205) === 2 && W.nextLexDi(20261206) === 3);
+  t("…after the last date of the year, the last one; no readable dates, none", W.nextLexDi(20270801) === 5 && T([{ full: "" }]).nextLexDi(20261223) === null && T([]).nextLexDi() === null);
+  t("before the year starts, the first date", W.nextLexDi(20260801) === 1);
+  t("the label is the next date's term and year: Autumn on 5 Dec, Spring from the 6th", W.termLabel(20261205) === "Autumn 2026" && W.termLabel(20261206) === "Spring 2027" && W.termLabel(20270401) === "Summer 2027", W.termLabel(20261206));
+  t("…today by default, and the year if there are no dates", W.termLabel() === "Spring 2027" && T([]).termLabel() === "2026-27");
+  t("reminders name the term being allocated", T(D, { _term: "Spring" }).formTermName() === "Spring" && T(D).formTermName() === "Autumn");
+  t("no reminder to pupils says Summer whatever the term", !/for (the )?Summer Term/.test(src) && src.split('"+formTermName()+" Term').length - 1 === 3);
+  t("the staff total over every date is headed This year, not Summer", has('staffSortTh("summer","This year","70px")') && !has('minWidth:"70px"}},"Summer"'));
+
+  // The real Weighting screen, run to the end over a fake page.
+  const mk = () => ({ children: [], appendChild(c) { this.children.push(c); return c; } });
+  const h = (tag, a, ...ch) => { const n = mk(); n.tag = tag; n.attrs = a || {}; ch.flat(Infinity).forEach(c => { if (c != null && c !== false) n.children.push(c); }); return n; };
+  const words = n => typeof n === "string" ? n : (n.children || []).map(words).join(" ");
+  const weight = prior => { const el = mk(); let err = null;
+    try { new Function("h", "staff", "priorYTD", "el", grab("function renderAdminWeighting(el){", "\r\n}\r\n\r\nfunction renderAdminLog", "renderAdminWeighting").replace(/\r\nfunction renderAdminLog$/, "") + "\nrenderAdminWeighting(el);")(h, [{ c: "AAA", n: "Example" }], prior, el); } catch (e) { err = e.message; }
+    return { err, text: words(el) }; };
+  const w1 = weight({}), w2 = weight({ AAA: 0.4 });
+  t("THE REPORT: the Weighting screen draws to the end without an error", w1.err === null && w2.err === null, w1.err || w2.err);
+  t("…with the explanation, the import and the prior totals", /How weighting works/.test(w1.text) && /Import Prior Term YTD/.test(w1.text) && /No prior YTD data loaded/.test(w1.text) && /Example/.test(w2.text));
+  t("nothing reads last year's missing staff data", !/PRIOR_DATA\b[.[]/.test(src));
+
+  // Name boxes: every reset, then every measurement, then every height.
+  const log = [];
+  const box = i => ({ style: { set height(v) { log.push("w" + (v === "auto" ? "auto" : "px") + i); } }, get scrollHeight() { log.push("r" + i); return 20 + i; } });
+  new Function("list", grab("function _fitNameBoxes(list){", "\r\n}", "_fitNameBoxes") + "\n_fitNameBoxes(list);")([box(0), box(1), box(2)]);
+  t("THE SLOWDOWN: name boxes are all measured before any is resized", log.join() === "wauto0,wauto1,wauto2,r0,r1,r2,wpx0,wpx1,wpx2", log.join());
+  t("…and the table uses that", has("_fitNameBoxes(at.querySelectorAll(\"textarea.act-name-box\"))"));
+}
+
+function v198Tests() {
+  S("v198 — Registers, Notices and My Schedule open on the right Saturday");
+  // Which registers are mine? The real function over invented staff, activities and one block activity.
+  const acts = [{ n: "Alpha", di: [0, 1], sessA: "Alpha", sessB: "Alpha" }, { n: "Bravo then Charlie", di: [1], sessA: "Bravo", sessB: "Charlie" },
+    { n: "Delta then Bravo", di: [1], sessA: "Delta", sessB: "Bravo" }, { n: "Think", di: [1], sessA: "Think", sessB: "Think", blocks: { yg: "13" } }];
+  const RO = sa => new Function("acts", "sa", `const parts=k=>k.split("|");function saGet(k){const v=sa[k];return v?v.act:null;} function saRole(){return "support";}
+    function _blockLive(a){return !!a.blocks;} function _blockSessionsOf(a){return [{sess:"",comp:a.n}];}
+    function blockSessionSets(){return [{block:"A",set_code:"S1",subject:"Maths",venue:"M1",lead:"BLK",support:["HLP"]}];}
+    ${grab("function isSplitAct(a){", "\r\n", "isSplitAct")}
+    ${grab("function _blockSetOption(", "\r\n", "_blockSetOption")}
+    ${grab("function saGetDate(di,code){", "\r\n}", "saGetDate")}
+    ${grab("function staffRegisterOptions(di,code){", "\r\n}", "staffRegisterOptions")}
+    return (di,c)=>staffRegisterOptions(di,c).map(o=>o.v+" = "+o.l);`)(acts, sa);
+  const e = a => ({ act: a });
+  const f = RO({ "1|AAA": e("Alpha"), "1|BBB": e("Bravo then Charlie"), "1|CCC|A": e("Bravo"), "1|DDD|A": e("Delta"), "1|DDD|B": e("Bravo"), "1|EEE": e("PREP"), "0|FFF": e("Bravo then Charlie"), "1|BLK": e("Think"), "1|GGG|B": e("Bravo then Charlie") });
+  t("a whole-morning activity is one register", f(1, "AAA").join() === "Alpha = Alpha");
+  t("on both halves of a split: its P1 and P4 registers", f(1, "BBB").join() === "comp:Bravo:A = P1 Bravo,comp:Charlie:B = P4 Charlie", f(1, "BBB").join());
+  t("on one session: that session's register only", f(1, "CCC").join() === "comp:Bravo:A = P1 Bravo" && f(1, "GGG").join() === "comp:Charlie:B = P4 Charlie");
+  t("different activities at P1 and P4: one each, for the right session", f(1, "DDD").join() === "comp:Delta:A = P1 Delta,comp:Bravo:B = P4 Bravo", f(1, "DDD").join());
+  t("a duty that isn't an activity gives no register, nor does an activity not running that day", f(1, "EEE").length === 0 && f(0, "FFF").length === 0);
+  t("block sets: the lead's and supporters' own sets, not the whole year's register", f(1, "BLK").join() === "set:13|A|S1|AB|Think = Block A · Maths · M1" && /supporting/.test(f(1, "HLP").join()));
+  t("nobody signed in, or not on the calendar: none", f(1, null).length === 0 && f(1, "ZZZ").length === 0);
+  t("the staff register list starts on today's or the next LEX date, or the one My Schedule asked for", has("const _startDi=_tgt?_tgt.di:nextLexDi();\r\n    if(_startDi!=null)dateSel2.value=String(_startDi);\r\n    updateActOptions();"));
+  t("…with your own registers first, and opened if there is only one", has("const mine=staffRegisterOptions(di,_lexUserAcro());") && has("if(mine.length===1)actSel.value=mine[0].v;") && has("if(actSel.value)updateRosterView();   // v198"));
+  t("the Friday notice starts on the next LEX date", has("{const _nd=nextLexDi();if(_nd!=null)noticeDateSel.value=String(_nd);}"));
+  t("both admin register views do too, and the first date can still be chosen", src.split("if(window._regDate==null)window._regDate=nextLexDi()||0;").length - 1 === 2 && !has("if(!window._regDate)"));
+  t("a background refresh keeps the open register, for that day only, and the place on the page", has("window._staffRegOpen={di,v:rawVal,on:_todayYmd()};") && has("(_open&&_open.on===_todayYmd()?_open:null)") &&
+    has("function _staffRedraw(){const y=window.scrollY;renderStaffView();window.scrollTo(0,y);}") && src.split("else _staffRedraw();").length - 1 === 2);
+  t("My Schedule opens as the person signed in", has('if(me)buildSchedule("");') && has("const found=own?staff.filter(s=>s.c===me):staff.filter("));
+}
+
+function v199Tests() {
+  S("v199 — readable text colours; portal headers fit a phone; no stray shadow");
+  // Contrast worked out from the shipped colours, not from a list of approved ones.
+  const vars = css => { const o = {}; css.replace(/--([\w-]+):\s*(#[0-9a-f]{6})/gi, (m, k, v) => { o[k] = v; }); return o; };
+  const light = vars(grab(":root{\r\n  --bg:", "\r\n}", "light colours")), dark = Object.assign({}, light, vars(grab("body.theme-dark{", "\r\n}", "dark colours")));
+  const lum = h => { const c = [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255).map(x => x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4)); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
+  const cr = (a, b) => { const p = [lum(a), lum(b)].sort((x, y) => y - x); return (p[0] + 0.05) / (p[1] + 0.05); };
+  const low = T => { const out = []; const chk = (fg, bgs) => bgs.forEach(bg => { const r = T[fg] && T[bg] ? cr(T[fg], T[bg]) : 0; if (r < 4.5) out.push(fg + " on " + bg + " " + r.toFixed(2)); });
+    const base = ["surface", "surface2", "surface3", "bg"];
+    chk("text2", base); chk("text3", base); chk("green", base.concat("green-soft")); chk("amber", base.concat("amber-soft", "amber-soft2")); chk("teal", base.concat("teal-soft")); chk("teal2", ["surface", "surface2", "teal-soft2"]); return out; };
+  t("light theme: notes, green, amber and teal are at least 4.5:1 on every background they use", low(light).length === 0, low(light).join("; "));
+  t("dark theme too", low(dark).length === 0, low(dark).join("; "));
+  const btn = /\.btn-success\{background:(#[0-9a-f]{6});color:#fff;\}/.exec(src);
+  t("white on the green buttons is readable, in both themes", btn && cr("#ffffff", btn[1]) >= 4.5);
+  t("every colour name used is defined (teal never was)", [...new Set([...src.matchAll(/var\(--(teal2?|amber|green|text3|amber-soft2|teal-soft2?)\)/g)].map(m => m[1]))].every(k => light[k]));
+  t("the closed settings panel casts no shadow and can't be tabbed into", /\.pref-panel\{[^}]*visibility:hidden/.test(src) && !/\.pref-panel\{[^}]*box-shadow/.test(src) && /\.pref-panel\.open\{[^}]*visibility:visible;box-shadow/.test(src));
+  t("all three portal headers, and both tab bars, use the phone layout", src.split('className:"portal-hdr"').length - 1 === 3 && src.split('className:"portal-tabs"').length - 1 === 2 && src.split('className:"portal-title"').length - 1 === 3);
+  const m = grab("@media(max-width:600px){\r\n  .portal-hdr{", "\r\n}", "phone header styles");
+  t("on a phone: one-line title, no email crowding out Sign out, every tab showing", /\.portal-title\{[^}]*white-space:nowrap/.test(m) && /\.portal-wide\{display:none;\}/.test(m) && /\.portal-tabs\{flex-wrap:wrap/.test(m));
+}
+
 // ── summary ──────────────────────────────────────────────────────────────────
 (async () => {
   try { await p0Tests(); }
@@ -4182,6 +4273,12 @@ function v196Tests() {
   catch (e) { fail++; failures.push("v195 → the tests threw: " + e.message); console.log("  FAIL  the v195 tests threw — " + (e.stack || e)); }
   try { v196Tests(); }
   catch (e) { fail++; failures.push("v196 → the tests threw: " + e.message); console.log("  FAIL  the v196 tests threw — " + (e.stack || e)); }
+  try { v197Tests(); }
+  catch (e) { fail++; failures.push("v197 → the tests threw: " + e.message); console.log("  FAIL  the v197 tests threw — " + (e.stack || e)); }
+  try { v198Tests(); }
+  catch (e) { fail++; failures.push("v198 → the tests threw: " + e.message); console.log("  FAIL  the v198 tests threw — " + (e.stack || e)); }
+  try { v199Tests(); }
+  catch (e) { fail++; failures.push("v199 → the tests threw: " + e.message); console.log("  FAIL  the v199 tests threw — " + (e.stack || e)); }
   try { await v186Tests(); }
   catch (e) { fail++; failures.push("v186 → the tests threw: " + e.message); console.log("  FAIL  the v186 tests threw — " + (e.stack || e)); }
   try { await blockTests(); }
