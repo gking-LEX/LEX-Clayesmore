@@ -13,7 +13,7 @@
 // banner on every screen. After a reload into a current copy the list is shown, not lost.
 (function(W){
   'use strict';
-  var V=205;                                    // = CURRENT_VERSION without the "v" (lex-tests checks)
+  var V=206;                                    // = CURRENT_VERSION without the "v" (lex-tests checks)
   var JKEY='lex12-blockedwrites',MAXJ=300;
   var AUDIT=/\/rest\/v1\/(lex_log|lex_signins)(\?|$)/;   // the database records the version, never refuses
   var NOISE=/-(presence|appversion|synctest)/;           // lex_data keys that are nobody's edits
@@ -1260,7 +1260,7 @@ function buildExcelFilterPopup(opts){
 //   SYSTEM_YEAR_LABEL = "2026-27"
 //   PLANNING_YEAR_MODE = true  (shows yellow "Planning Year — not yet active" banner)
 //   LS_PREFIX = "lex12-"
-const CURRENT_VERSION = 'v205';
+const CURRENT_VERSION = 'v206';
 const DEBUG=false; // v121: gate verbose logs; console.error/warn stay live
 function dlog(){ if(DEBUG){ try{ console.log.apply(console,arguments); }catch(_){} } }
 // ── Admin allow-list (v109) ───────────────────────────────
@@ -2473,7 +2473,7 @@ function _preRunBackup(){
 // dates. On 30 Sept it ran on a copy holding 17 of the cloud's 70 overrides and replaced every
 // result. Before a run, check that no other copy has written any of them since this tab read
 // them. [] = current; [keys] = changed elsewhere; null = could not check.
-const _ENGINE_INPUT_KEYS=["allocoverrides","formdata","acts","pupils","dates"];
+const _ENGINE_INPUT_KEYS=["allocoverrides","formdata","acts","pupils","dates","allocres"];   // v206: + allocres, whose places a run now keeps
 async function _engineInputsStale(){
   if(!supaClient)return null;
   // This tab's own save changes the cloud's stamp: let it land (and record the new stamp) first.
@@ -2504,12 +2504,14 @@ async function forceSyncNow(){
 }
 // Run the engine only on current data. auto: a silent re-run after an override change — it is
 // skipped rather than asking. Returns true if the engine ran.
-async function runAllocationChecked(auto){
+// v206: a pupil who has a place keeps it, whoever starts the run. everyone: place them all
+// again from their choices, except in a half-term that has started.
+async function runAllocationChecked(auto,everyone){
   if(supaClient){
     const stale=await _engineInputsStale();
     if(stale===null){
       if(auto){toast("Allocation not re-run: could not check the cloud for newer changes","err");return false;}
-      if(!confirm("LEX cannot reach the cloud to check whether another device has changed the overrides, responses, activities, pupils or dates since this page loaded.\n\nRun on this copy anyway?"))return false;
+      if(!confirm("LEX cannot reach the cloud to check whether another device has changed the overrides, responses, activities, pupils, dates or places since this page loaded.\n\nRun on this copy anyway?"))return false;
     }else if(stale.length){
       const what=stale.map(k=>_BLOB_LABEL[k]||k).join(", ");
       logAction("ALLOCATION_NOT_RUN","Newer "+what+" in the cloud than this copy — loaded them; not run");
@@ -2519,7 +2521,7 @@ async function runAllocationChecked(auto){
     }
   }
   if(!(await _snapshotBeforeRun(auto)))return false; // v179: a cloud restore point of what the run replaces
-  runAllocEngineV12();
+  runAllocEngineV12(everyone?"started":"all");
   return true;
 }
 // Waiting list: populated after allocation run
@@ -8233,12 +8235,38 @@ function renderAllocHistory(el){
   }
 }
 
+// v206: the list shown before "Re-allocate everyone" does anything.
+function _renderReallocPreview(el){
+  const pv=window._allocPreview;if(!pv)return;
+  const redraw=()=>{const main=document.querySelector(".main");if(main){main.innerHTML="";renderAlloc(main);}};
+  const close=()=>{window._allocPreview=null;redraw();};
+  const card=h("div",{id:"realloc-preview",className:"card card-pad mb-16",style:{borderLeft:"4px solid var(--amber)"}});
+  const n=pv.moves.length,who=new Set(pv.moves.map(m=>m.ne)).size;
+  card.appendChild(h("div",{style:{fontWeight:700,fontSize:"14px",marginBottom:"6px"}},n?"Re-allocating everyone would change "+who+" pupil"+(who===1?"":"s"):"Re-allocating everyone would change nobody"));
+  if(!n){card.appendChild(h("button",{className:"btn btn-ghost btn-sm",onClick:close},"Close"));el.appendChild(card);return;}
+  const lv=l=>l?" ("+["1st","2nd","3rd"][l-1]+" choice)":"";
+  const box=h("div",{style:{maxHeight:"300px",overflow:"auto",fontSize:"12px",lineHeight:"1.8",marginBottom:"10px"}});
+  pv.moves.forEach(m=>box.appendChild(h("div",null,h("b",null,_arName(m.ne))," ("+_arYg(m.ne)+") · "+halfLabel(m.half)+" · "+(m.from?m.from+lv(m.fromLvl):"no place")+" → ",
+    h("b",{style:{color:m.to?"var(--green)":"var(--red)"}},m.to?m.to+lv(m.toLvl):"no place"))));
+  card.appendChild(box);
+  card.appendChild(h("div",{className:"flex",style:{gap:"8px"}},
+    h("button",{className:"btn btn-primary",onClick:async()=>{
+      const now=allocReallocateMoves();
+      if(JSON.stringify(now)!==JSON.stringify(pv.moves)){window._allocPreview=now?{moves:now}:null;toast("Something changed since this list was made. Check the new one.","err");redraw();return;}
+      window._allocPreview=null;
+      if(await runAllocationChecked(false,true))toast(who+" pupil"+(who===1?"":"s")+" changed ✓");
+      redraw();
+    }},"Make these changes"),
+    h("button",{className:"btn btn-ghost",onClick:close},"Leave everyone where they are")));
+  el.appendChild(card);
+}
 function renderAllocRun(el){
   el.appendChild(_allocTermCard());   // v189
   // Explanation of algorithm
   const explCard=h("div",{className:"card card-pad mb-16"});
   explCard.appendChild(h("div",{style:{fontWeight:600,fontSize:"13px",marginBottom:"8px"}},"Allocation Priority Rules"));
   const rules=h("div",{style:{background:"var(--surface2)",borderRadius:"6px",padding:"12px",fontSize:"12px",color:"var(--text2)",lineHeight:"1.8"}});
+  rules.appendChild(h("div",null,h("strong",{style:{color:"var(--accent)"}},"Places are kept"),": A pupil who has a place keeps it. The rules below decide only for pupils without one, unless you re-allocate everyone."));   // v206
   rules.appendChild(h("div",null,h("strong",{style:{color:"var(--accent)"}},"1. Manual overrides"),": Applied first — always take precedence."));
   rules.appendChild(h("div",null,h("strong",{style:{color:"var(--accent)"}},"2. Fairness priority"),": Pupils who missed their 1st choice in an earlier half-term this year go first — judged by what they actually had on each date, per-date moves included. A half-term override counts by the reason recorded for it."));
   rules.appendChild(h("div",null,h("strong",{style:{color:"var(--accent)"}},"3. Repeats"),": A pupil who already had an activity (or one in its family) earlier this year comes after every first-time pupil who put it 1st. If places are left after them, the repeater still gets it."));
@@ -8261,12 +8289,23 @@ function renderAllocRun(el){
 
   // Controls
   const controls=h("div",{className:"flex mb-12"});
+  // v206
+  const _fhR=_formHalves(),_openH=_fhR.filter(hv=>!_halfStarted(hv));
+  const _hasPlaces=(allocRes||[]).some(r=>r&&_fhR.includes(r.half)&&r.alloc&&!r.isOverride&&r.st!=="CENTRAL");
   if(formData.length>0)controls.appendChild(h("span",{className:"badge badge-green"},formData.length+" responses loaded"));
   else controls.appendChild(h("span",{className:"badge badge-red"},"No responses — paste data first"));
   controls.appendChild(h("button",{className:"btn btn-success",style:{padding:"10px 24px",fontSize:"14px"},onClick:async()=>{if(!(await runAllocationChecked(false)))return; // v175
+    toast("Allocation run ✓ "+_allocRunSummary());   // v206
     // Re-render just the alloc content area
     const main=document.querySelector(".main");if(main){main.innerHTML="";renderAlloc(main);}
-  }},"⚡ Run Allocation (Both Halves)"));
+  }},_hasPlaces?"⚡ Place pupils without a place":"⚡ Run Allocation (Both Halves)"));
+  if(_hasPlaces)controls.appendChild(h("button",{className:"btn btn-ghost",disabled:!_openH.length,onClick:()=>{
+    try{autoLinkFormEmails();}catch(_){}   // a run does this first, so the list must too
+    const m=allocReallocateMoves();if(!m){toast("No responses loaded","err");return;}
+    window._allocPreview={moves:m};const main=document.querySelector(".main");if(main){main.innerHTML="";renderAlloc(main);}
+    // After renderAlloc has put the old scroll position back, or it would undo this.
+    requestAnimationFrame(()=>requestAnimationFrame(()=>{const pc=document.getElementById("realloc-preview");if(pc)pc.scrollIntoView({block:"center"});}));
+  }},"Re-allocate everyone…"));
   if(allocRes&&allocRes.length>0){
     controls.appendChild(h("button",{className:"btn btn-primary",onClick:()=>{
       let count=0;
@@ -8283,13 +8322,17 @@ function renderAllocRun(el){
       const main=document.querySelector(".main");if(main){main.innerHTML="";renderAlloc(main);}
     }},"💾 Save Results as History"));
   }
-  controls.appendChild(h("button",{className:"btn btn-ghost",onClick:()=>{
-    // v189: clears this term's results only — another term's are what its registers read.
-    const _fh=_formHalves();allocRes=(allocRes||[]).filter(r=>r&&!_fh.includes(r.half));if(!allocRes.length)allocRes=null;
-    allocLog=[];waitingList={};
-    const main=document.querySelector(".main");if(main){main.innerHTML="";renderAlloc(main);}
-  }},"Clear Results"));
+  // v206: "Clear Results" is gone. It emptied the places at one click, unasked, and the next run
+  // would then have placed everyone afresh. "Re-allocate everyone" does that job, with a list first.
   el.appendChild(controls);
+  if(_hasPlaces)el.appendChild(h("p",{style:{fontSize:"12px",color:"var(--text2)",margin:"-4px 0 12px",lineHeight:1.5}},
+    "Use the green button after pasting late responses: nobody who has a place is moved. "+
+    (_openH.length?"“Re-allocate everyone” starts again from the choices"+(_openH.length<_fhR.length?" for "+_openH.map(halfLabel).join(" and ")+" ("+_fhR.filter(x=>!_openH.includes(x)).map(halfLabel).join(" and ")+" has started, so it stays as it is)":"")+", and lists who would move before anything changes."
+      :_fhR.map(halfLabel).join(" and ")+" "+(_fhR.length===1?"has":"have")+" started, so places can only be changed pupil by pupil.")));
+  _renderReallocPreview(el);
+  if(_allocLastRun&&_allocLastRun.changed.length)el.appendChild(h("div",{className:"alert alert-warn mb-12"},
+    h("b",null,_allocLastRun.changed.length+" kept a place that isn't among their choices now: "),
+    _allocLastRun.changed.map(c=>_arName(c.email)+" ("+halfLabel(c.half)+", "+c.alloc+")").join("; ")+". If they asked to change, set an override."));
 
   // Log
   if(allocLog.length>0){
@@ -8721,21 +8764,23 @@ function renderAllocResults(el){
           const prev=allocOverrides[ht][ne]||"";
           // Check for existing per-date overrides in this half that would MASK the half-term override
           if(val&&val!==""){
-            const halfKey=half.toUpperCase();
-            const halfDiForWarn=dates.map((_,i)=>i).filter(i=>(dates[i]?.half||"S1")===halfKey);
-            const maskingPdos=halfDiForWarn.filter(di=>allocDateOverrides[di+"|"+ne]!==undefined);
+            const halfKey=halfLabel(half);   // v206: compared "SP1" with "Sp1", so this never warned for Spring
+            const halfDiForWarn=dates.map((_,i)=>i).filter(i=>(dates[i]?.half||"S1")===half);
+            const maskingPdos=halfDiForWarn.filter(di=>!_diHasHappened(di)&&allocDateOverrides[di+"|"+ne]!==undefined);   // v206: past dates keep theirs on purpose
             if(maskingPdos.length>0){
               const dateLabels=maskingPdos.map(di=>dates[di]?.label||("#"+di)).join(", ");
               if(!confirm("Heads up: "+ne+" has per-date overrides on "+maskingPdos.length+" date(s) in "+halfKey+": "+dateLabels+".\n\nPer-date overrides take priority, so this half-term override will only apply to dates WITHOUT a per-date override.\n\nContinue?"))return;
             }
           }
+          const _past=_pastPlan([half],[ne]);   // v206
           if(!val){delete allocOverrides[ht][ne];}
           else if(val==="__UNASSIGNED__"){allocOverrides[ht][ne]="__UNASSIGNED__";}
-          else{const act=findActByName_exact(val);if(act&&act.cap>0){const used=capUsed[ht][val]||0;if(used>=act.cap){if(!confirm(val+" is at capacity ("+used+"/"+act.cap+"). Continue?")){e.target.value="";return;}}}
+          else{const act=findActByName_exact(val);if(act&&act.cap>0){const used=capUsed[ht][val]||0;if(used>=act.cap){if(!confirm(val+" is full ("+used+"/"+act.cap+"). This adds one more; nobody else is moved.\n\nContinue?")){e.target.value="";return;}}}
             allocOverrides[ht][ne]=val;}
+          _keepPast(_past);
           logAction("OVERRIDE",ne+" ("+ht.toUpperCase()+"): "+(prev||"—")+" → "+(val||"cleared"));
           setAllocOverrideReason(half,ne,"");   // v167: a new value needs its own reason
-          saveAll();autoRealloc("Override saved — allocation updated ✓");
+          saveAll();autoRealloc("Override saved ✓");
           if(overrideWantsReason(half,ne))askOverrideReason(half,ne);}});
       // First option: current state
       sel.appendChild(h("option",{value:""},isUnassigned?"— Unassigned —":cur||"—"));
@@ -8755,7 +8800,7 @@ function renderAllocResults(el){
         if(_optsBuilt)return;_optsBuilt=true;
         // v167: the only way to REMOVE an override (see clearHalfOverride)
         if(_halfOverrideKey(half,normEmail(r.email))!=null){
-          const clr=h("option",{value:"CLEAR__"},"← Clear override (restore engine allocation)");
+          const clr=h("option",{value:"CLEAR__"},"← Clear override (place them from their choices)");
           clr.style.color="var(--accent)";sel.appendChild(clr);
         }
         // Unassigned option at top
@@ -9349,15 +9394,17 @@ function renderWaitingLists(el){
       onChange:e=>{const val=e.target.value;const ht=r.half.toLowerCase();const ne=normEmail(r.email);
         if(val==="CLEAR__"){clearHalfOverride(r.half,ne);const m2=document.querySelector(".main");if(m2){m2.innerHTML="";renderAlloc(m2);}return;}   // v167
         const prev=(allocOverrides[ht]||{})[ne]||"";
+        const _past=_pastPlan([r.half],[ne]);   // v206
         if(!allocOverrides[ht])allocOverrides[ht]={};if(!val)delete allocOverrides[ht][ne];else allocOverrides[ht][ne]=val;
+        _keepPast(_past);
         logAction("OVERRIDE",ne+" ("+ht.toUpperCase()+"): "+(prev||"—")+" → "+(val||"cleared"));
         setAllocOverrideReason(r.half,ne,"");   // v167: a new value needs its own reason
-        saveAll();autoRealloc("Override saved — allocation updated ✓");
+        saveAll();autoRealloc("Override saved ✓");
         const main=document.querySelector(".main");if(main){main.innerHTML="";renderAlloc(main);}
         if(overrideWantsReason(r.half,ne))askOverrideReason(r.half,ne);}});
     ovrSel.appendChild(h("option",{value:""},r.allocated));
     // v167: the only way to REMOVE an override (see clearHalfOverride)
-    if(_halfOverrideKey(r.half,normEmail(r.email))!=null)ovrSel.appendChild(h("option",{value:"CLEAR__"},"← Clear override (restore engine allocation)"));
+    if(_halfOverrideKey(r.half,normEmail(r.email))!=null)ovrSel.appendChild(h("option",{value:"CLEAR__"},"← Clear override (place them from their choices)"));
     actFor(r.half).forEach(n=>{if(n!==r.allocated){const act=findActByName_exact(n);const used=(capUsed2[r.half.toLowerCase()]||{})[n]||0;const cap=act?act.cap:0;const full=cap>0&&used>=cap;const o=h("option",{value:n},n+(full?" (FULL)":""));if(full)o.style.color="#dc2626";ovrSel.appendChild(o);}});
     const emailTd=h("td",{style:{fontFamily:"var(--mono)",fontSize:"9px",color:"var(--accent)",cursor:"pointer",textDecoration:"underline dotted"},
       title:"Click to copy email",onClick:()=>navigator.clipboard.writeText(r.email).then(()=>toast("Email copied"))},r.email);
@@ -9545,7 +9592,7 @@ function allocActivityBreakdown(actName,half){
     else if(r.isOverride){outcome=r.alloc===actName?"placed (half override)":"half override";detail=r.alloc||"";}
     else if(r.st==="CENTRAL"){outcome="central";detail=r.alloc||"";}
     else if(r.alloc===actName){outcome="placed";}
-    else if(r.alloc&&r.lvl<rank){outcome="got a higher choice";detail=r.alloc;}
+    else if(r.alloc&&r.st!=="KEPT"&&r.lvl<rank){outcome="got a higher choice";detail=r.alloc;}
     else{
       const w=(r.whyNot||[]).find(x=>x.act===actName);
       outcome=r.alloc?"missed":"unmatched";
@@ -9712,7 +9759,9 @@ function allocApplyConversions(list){
   todo.forEach(m=>{
     const key=m.half.toLowerCase();
     if(!allocOverrides[key])allocOverrides[key]={};
+    const _past=_pastPlan([m.half],[m.ne]);   // v206
     allocOverrides[key][m.ne]=m.to;
+    _keepPast(_past);
     m.dis.forEach(di=>{
       const k=di+"|"+m.ne;
       const cur=allocDateOverrides[k];
@@ -9744,7 +9793,7 @@ function _arRenderConversions(el){
   const groups=[["other","Moved to a different activity",true,"Free the place they aren't using."],
                 ["out","Out of school for the half-term",true,"Releases the place."],
                 ["related","Moved within the same family (e.g. Bake-Off → Bake-Off K)",false,
-                 "Converting these frees places in the parent activity, which the next run will give to other pupils. Only tick these if you want that."]];
+                 "Converting these frees places in the parent activity, which the next run can give to pupils who have none. Only tick these if you want that."]];
   const rows=[];
   groups.forEach(([kind,title,defOn,note])=>{
     const mine=all.filter(m=>m.kind===kind&&m.canConvert);if(!mine.length)return;
@@ -10154,11 +10203,12 @@ function clearHalfOverride(half,email){
   const ne=normEmail(email),ht=String(half||"").toLowerCase(),m=allocOverrides[ht];
   if(!m)return false;
   const keys=Object.keys(m).filter(k=>normEmail(k)===ne);if(!keys.length)return false;
-  const prev=m[keys[0]];
+  const prev=m[keys[0]],_past=_pastPlan([half],[ne]);   // v206
   keys.forEach(k=>{delete m[k];});
+  _keepPast(_past);
   setAllocOverrideReason(half,ne,"");
-  logAction("OVERRIDE",ne+" ("+ht.toUpperCase()+"): "+prev+" → cleared (engine allocation restored)");
-  saveAll();autoRealloc("Override cleared — engine allocation restored ✓");
+  logAction("OVERRIDE",ne+" ("+ht.toUpperCase()+"): "+prev+" → cleared (engine places them)");
+  saveAll();autoRealloc("Override cleared ✓");
   return true;
 }
 // Does this override need a reason? Only when it puts a pupil who chose activities for that half
@@ -10186,7 +10236,7 @@ function askOverrideReason(half,email){
     if(!why)return;
     setAllocOverrideReason(half,ne,why);
     logAction("OVERRIDE_REASON",ne+" ("+String(half).toUpperCase()+"): "+to+" — "+OVR_REASONS[why].label);
-    saveAll();autoRealloc("Override reason saved — allocation updated ✓");
+    saveAll();autoRealloc("Override reason saved ✓");
   }
   box.appendChild(h("div",{style:{fontWeight:700,fontSize:"13px",marginBottom:"6px"}},"Why this override?"));
   box.appendChild(h("div",{style:{fontSize:"12px",color:"var(--text2)",marginBottom:"12px",lineHeight:1.5}},
@@ -10244,18 +10294,95 @@ function _allocBeats(s,h,a){
   return s.pos<h.pos;
 }
 
-function runAllocEngineV12(){
-  const log=[];if(!formData.length){allocLog=["ERROR: No form data loaded. Go to Paste Responses first."];return;}
-  if(!_preRunBackup()){allocLog=["NOT RUN: the pre-run backup could not be saved."];return;} // v175: before anything changes
+// ── v206: places are protected ──────────────────────────────────────────────
+// Every run used to place the whole term again from nothing, and changing one half-term override
+// starts a run. On the 23 Dec data 91 of 128 single overrides moved other pupils, usually one or
+// two, on Saturdays already past as well, and nothing said so. Now:
+//   · a place the engine has given is kept by every ordinary run (_canKeepPlace);
+//   · "Re-allocate everyone" is separate, shows who would move first (allocReallocateMoves), and
+//     never touches a half-term that has started;
+//   · whatever is changed, a date already past is written down as it was (_pastPlan, _keepPast).
+function _halfStarted(half,todayYmd){
+  const t=todayYmd||_todayYmd();
+  return dates.some(d=>{if(!d||(d.half||"S1")!==half)return false;const p=parseDateDmy(d.full);return p[0]!==9999&&p[0]*10000+p[1]*100+p[2]<=t;});
+}
+// anyChoice: does the pupil still have a choice for that half? Once their choices have been moved
+// to the other half, a place from the old ones goes back, unless the half has started.
+function _canKeepPlace(r,half,anyChoice){
+  if(!r||!r.alloc||r.isOverride||r.st==="CENTRAL"||(!anyChoice&&!_halfStarted(half)))return false;
+  const a=findActByName_exact(r.alloc);
+  return !!a&&a.di.some(di=>dates[di]&&dates[di].half===half);
+}
+// What these pupils had on each past date of these half-terms, where nothing is recorded for the
+// date itself. Take it before a change and hand it to _keepPast after.
+function _pastPlan(halves,emails){
+  const out={},dis=dates.map((_,i)=>i).filter(di=>dates[di]&&halves.includes(dates[di].half||"S1")&&_diHasHappened(di));
+  if(!dis.length)return out;
+  _engMapCache=null;const eng=buildEngMap();
+  emails.forEach(ne=>dis.forEach(di=>{const k=di+"|"+ne;if(!allocDateOverrides[k])out[k]=getEffectiveAllocOnDate(ne,di,eng)||"";}));
+  return out;
+}
+// Any of those dates the change would rewrite gets a per-date entry saying what it was, so its
+// register and its cost stay with the activity the pupil was on.
+function _keepPast(before){
+  const rows=[];if(!Object.keys(before).length)return 0;
+  _engMapCache=null;const eng=buildEngMap();
+  Object.keys(before).forEach(k=>{
+    const i=k.indexOf("|"),di=+k.slice(0,i),ne=k.slice(i+1);
+    if(allocDateOverrides[k]||(getEffectiveAllocOnDate(ne,di,eng)||"")===before[k])return;
+    allocDateOverrides[k]=before[k]||"__UNASSIGNED__";_touchedOvrKeys.add(k);
+    if(_pendingOvrDel[k]){delete _pendingOvrDel[k];_savePendingOvrDel();}
+    rows.push({di,email:ne,activity:allocDateOverrides[k]});
+  });
+  if(!rows.length)return 0;
+  logAction("OVERRIDE_DATE","Past dates kept as they were: "+rows.length+" entr"+(rows.length===1?"y":"ies")+" ("+new Set(rows.map(r=>r.email)).size+" pupil(s))");
+  saveLocal();
+  dateOvrWriteMany(rows).then(ok=>{
+    ok.forEach((o,i)=>{if(o)_touchedOvrKeys.delete(rows[i].di+"|"+rows[i].email);});
+    const bad=ok.filter(o=>!o).length;
+    if(bad&&supaClient){syncStatus="error";updateSyncBadge();toast(bad+" past-date entr"+(bad===1?"y":"ies")+" did not reach the cloud — check connection","err");}
+  });
+  return rows.length;
+}
+// Who would move if everyone were placed again. Nothing is changed. null: no responses loaded.
+function allocReallocateMoves(){
+  const d=runAllocEngineV12("started",true);if(!d)return null;
+  const open=_formHalves().filter(hv=>!_halfStarted(hv)),idx=rows=>{const m={};(rows||[]).forEach(r=>{if(r&&open.includes(r.half)){const k=normEmail(r.email)+"|"+r.half;if(!(k in m))m[k]=r;}});return m;};
+  const was=idx(allocRes),now=idx(d.res),out=[];
+  Object.keys(Object.assign({},was,now)).forEach(k=>{
+    const a=was[k],b=now[k],from=(a&&a.alloc)||"",to=(b&&b.alloc)||"";
+    if(from===to||(b&&b.isOverride))return;
+    const i=k.lastIndexOf("|");out.push({ne:k.slice(0,i),half:k.slice(i+1),from,to,fromLvl:a?a.lvl:null,toLvl:b?b.lvl:null});
+  });
+  return out.sort((x,y)=>x.half.localeCompare(y.half)||x.from.localeCompare(y.from)||x.ne.localeCompare(y.ne));
+}
+let _allocLastRun=null;   // what the last run did: places kept, given, not found, no longer chosen, moved; past dates pinned
+function _allocRunSummary(){
+  const r=_allocLastRun;if(!r)return "";
+  const mv=new Set(r.moved.map(m=>normEmail(m.email))),given=new Set(r.placed.map(m=>normEmail(m.email)).filter(e=>!mv.has(e))).size;
+  return (mv.size?mv.size+" pupil"+(mv.size===1?" was":"s were")+" moved: their activity no longer runs.":"Nobody was moved.")+
+    (given?" "+given+" pupil"+(given===1?"":"s")+" given a place.":"");
+}
+
+// keep: "all" = every place is kept; "started" = only in half-terms that have started; left out =
+// none (a first run's behaviour; the app always passes one). dry: work it out, change nothing.
+function runAllocEngineV12(keep,dry){
+  const log=[];if(!formData.length){if(dry)return null;allocLog=["ERROR: No form data loaded. Go to Paste Responses first."];return;}
+  if(!dry&&!_preRunBackup()){allocLog=["NOT RUN: the pre-run backup could not be saved."];return;} // v175: before anything changes
   // v137: resolve any outstanding personal-address responses first, so a run never
   // silently drops a pupil just because they were not on the Paste Responses screen.
-  try{
+  if(!dry)try{
     const _lk=autoLinkFormEmails();
     if(_lk.linked)log.push("Linked "+_lk.linked+" response(s) to pupils via a parent contact address");
     if(_lk.pending)log.push("WARNING: "+_lk.pending+" response(s) are not attached to any pupil and were NOT allocated — see Paste Responses > Unmatched responses");
   }catch(_){}
   const allRes=[];
-  waitingList={};
+  const _wlWas=waitingList;waitingList={};
+  // v206
+  const _keepHalf=hv=>keep==="all"||(keep==="started"&&_halfStarted(hv));
+  const _had={};(Array.isArray(allocRes)?allocRes:[]).forEach(r=>{if(r){const k=normEmail(r.email)+"|"+r.half;if(!(k in _had))_had[k]=r;}});
+  const _run={kept:0,placed:[],unplaced:[],changed:[],moved:[],pinned:0};
+  const _wait=(a,x)=>{(waitingList[a]=waitingList[a]||[]).push(x);};
   // v189: results for half-terms outside this run are kept, not replaced. Before v189 a run
   // replaced every result, which was harmless only while one term was ever allocated.
   const _runHalves=_formHalves();
@@ -10305,6 +10432,17 @@ function runAllocEngineV12(){
         log.push("  OVERRIDE: "+email+" → "+activity+(_ovrWhy?" ["+OVR_REASONS[_ovrWhy].label+"]":""));
       }
     });
+
+    // v206: a place held by a pupil whose response isn't loaded now (the responses were cleared and
+    // only the late ones pasted, say) is theirs too. Deleting a response removes the place with it.
+    if(_keepHalf(half)){
+      const inForm=new Set(formData.map(f=>normEmail(f.email)));
+      Object.keys(_had).forEach(k=>{const r=_had[k],ne=normEmail(r.email);
+        if(r.half!==half||inForm.has(ne)||overriddenEmails.has(ne)||!findPupilByEmail(ne)||!_canKeepPlace(r,half,true))return;
+        allRes.push(r);if(capU[r.alloc]!==undefined)capU[r.alloc]++;_run.kept++;
+        log.push("  "+r.email+": keeps "+r.alloc+" (no response loaded)");
+      });
+    }
 
     // Log any fuzzy matches found
     if(nameFixLog.length>0){nameFixLog.forEach(l=>log.push(l));nameFixLog.length=0;}
@@ -10407,12 +10545,20 @@ function runAllocEngineV12(){
         if(s.ch.includes(resolved)){s.log.push("  "+p.email+": "+resolved+" chosen more than once — counted once");return;}
         s.ch.push(resolved);
       });
+      // v206: they have a place already, so it is theirs.
+      const _h=_keepHalf(half)?_had[normEmail(p.email)+"|"+half]:null;
+      if(_canKeepPlace(_h,half,!!(rawC1||rawC2||rawC3))){
+        const i=s.ch.indexOf(_h.alloc);
+        s.kept=_h;s.alloc=_h.alloc;s.lvl=i>=0?i+1:0;_run.kept++;   // 0: not one of their choices, as for an override
+        if(i<0)_run.changed.push({email:p.email,half,alloc:_h.alloc});
+        if(capU[s.alloc]!==undefined)capU[s.alloc]++;
+      }
       s.ch.forEach(a=>{s.rep[a]=(p.heldEarlier||[]).some(x=>_relatedAct(x,a));});
     });
     // Who a repeater waits behind: the first-time pupils who put each activity first. And the
     // places the engine has to give once half-term overrides have taken theirs.
     const _firstTimers={},_enginePlaces={};
-    _slots.forEach(s=>{if(!s.row&&s.ch.length&&!s.rep[s.ch[0]])_firstTimers[s.ch[0]]=(_firstTimers[s.ch[0]]||0)+1;});
+    _slots.forEach(s=>{if(!s.row&&!s.kept&&s.ch.length&&!s.rep[s.ch[0]])_firstTimers[s.ch[0]]=(_firstTimers[s.ch[0]]||0)+1;});
     Object.keys(capM).forEach(a=>{_enginePlaces[a]=Math.max(0,capM[a]-(capU[a]||0));});
     const _repNote=a=>"REPEAT — placed after first-time choosers ("+(_firstTimers[a]||0)+" waiting, "+(_enginePlaces[a]||0)+" places)";
     const _repWhy=a=>({act:a,reason:"repeat — first-time choosers first",detail:(_firstTimers[a]||0)+" waiting, "+(_enginePlaces[a]||0)+" places"});
@@ -10459,16 +10605,25 @@ function runAllocEngineV12(){
         s.next++;
       }
     }
-    _slots.forEach(s=>{if(!s.row)_placeNext(s);});
+    _slots.forEach(s=>{if(!s.row&&!s.kept)_placeNext(s);});
     _slots.forEach(s=>{
       s.log.forEach(l=>log.push(l));
       if(s.row){allRes.push(s.row);return;}
       const p=s.p,ch=s.ch,alloc=s.alloc,lvl=s.lvl;
+      if(s.kept){
+        // The choices they missed when they were placed still count as demand for those activities.
+        const w0=s.kept.whyNot||[];
+        w0.forEach(w=>{const i=ch.indexOf(w.act);if(i>=0&&/^(full|repeat)/.test(w.reason||""))_wait(w.act,{email:p.email,choiceIndex:i,half});});
+        log.push("  "+p.email+": keeps "+alloc+(ch.includes(alloc)?" (choice "+lvl+")":" — not among their choices now"));
+        allRes.push({...p,alloc,lvl,st:lvl===1?"1ST":lvl===2?"2ND":lvl===3?"3RD":"KEPT",half,isOverride:false,whyNot:w0});
+        return;
+      }
       const _why=s.whyNot.concat(s.unresolved.map(u=>({act:u.raw,reason:"not found"})));
       if(alloc){
         const _boost=p.disappointmentCount>0?" · fairness boost (missed 1st choice in "+p.missedHalves.map(halfLabel).join(", ")+")":"";
         log.push("  "+p.email+" → "+alloc+" (choice "+lvl+_boost+(s.rep[alloc]?" · "+_repNote(alloc):"")+")");
         allRes.push({...p,alloc,lvl,st:lvl===1?"1ST":lvl===2?"2ND":"3RD",half,isOverride:false,whyNot:_why});
+        _run.placed.push({email:p.email,half,alloc});
       }else{
         // v148: a pupil with no choices at all whose every date in this half is covered by
         // a per-date override is centrally placed, not unplaced. The engine works at
@@ -10482,6 +10637,7 @@ function runAllocEngineV12(){
           const choicesStr=ch.length>0?ch.join(", "):"no valid choices";
           log.push("  "+p.email+": UNMATCHED (wanted: "+choicesStr+")");
           allRes.push({...p,alloc:null,lvl:null,st:"UNMATCHED",half,isOverride:false,whyNot:_why});
+          if(ch.length)_run.unplaced.push({email:p.email,half});
         }
       }
     });
@@ -10512,13 +10668,23 @@ function runAllocEngineV12(){
     log.push("");
   });
 
-  allocRes=_keptRes.length?_keptRes.concat(allRes):allRes;   // v189
+  const _newRes=_keptRes.length?_keptRes.concat(allRes):allRes;   // v189
+  if(dry){waitingList=_wlWas;return {res:_newRes,log,run:_run};}   // v206
+  // v206: a half-term with no results before this run has no past plan to keep.
+  const _ranBefore=_runHalves.filter(hv=>Object.keys(_had).some(k=>_had[k].half===hv));
+  const _past=keep?_pastPlan(_ranBefore,[...new Set(Object.values(_had).concat(allRes).map(r=>normEmail(r.email)).filter(e=>e&&findPupilByEmail(e)))]):{};
+  // Anyone whose place could not be kept: their activity no longer runs in that half-term, say.
+  _run.moved=allRes.filter(r=>{const w=_had[normEmail(r.email)+"|"+r.half];
+    return w&&w.alloc&&!w.isOverride&&w.st!=="CENTRAL"&&!r.isOverride&&r.st!=="CENTRAL"&&r.alloc!==w.alloc;}).map(r=>({email:r.email,half:r.half,alloc:r.alloc}));
+  allocRes=_newRes;
+  _run.pinned=_keepPast(_past);_allocLastRun=_run;
   allocLog=log;
   const s1tot=allRes.filter(r=>r.half===_h1()&&r.alloc).length;
   const s2tot=allRes.filter(r=>r.half===_h2()&&r.alloc).length;
   // v177: with how many half-term overrides it ran — a run on a short copy stands out in the shared log.
   const _ovrUsed=Object.keys(allocOverrides).filter(k=>k.charAt(0)!=="_").reduce((n,k)=>n+Object.keys(allocOverrides[k]||{}).length,0);
-  logAction("ALLOCATION_RUN","S1: "+s1tot+" allocated, S2: "+s2tot+" allocated; using "+_ovrUsed+" half-term overrides and "+formData.length+" form responses");
+  logAction("ALLOCATION_RUN","S1: "+s1tot+" allocated, S2: "+s2tot+" allocated; using "+_ovrUsed+" half-term overrides and "+formData.length+" form responses"+
+    (keep?"; "+_run.kept+" places kept, "+_run.placed.length+" newly given"+(keep==="started"?" (everyone re-allocated)":""):""));
   saveAll();
 }
 
@@ -10606,7 +10772,7 @@ function autoRealloc(msg){
   clearTimeout(_allocDbc);
   _allocDbc=setTimeout(async()=>{
     if(!(await runAllocationChecked(true)))return; // v175
-    toast(msg||"Allocation updated ✓");
+    toast((msg||"Allocation updated ✓")+" "+_allocRunSummary());   // v206
     // Re-render to reflect updated allocRes and capacity counts
     if(currentTab==="alloc"){const m=document.querySelector(".main");if(m){m.innerHTML="";renderAlloc(m);}}
   },800);
