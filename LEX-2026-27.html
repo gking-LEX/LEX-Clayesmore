@@ -13,7 +13,7 @@
 // banner on every screen. After a reload into a current copy the list is shown, not lost.
 (function(W){
   'use strict';
-  var V=204;                                    // = CURRENT_VERSION without the "v" (lex-tests checks)
+  var V=205;                                    // = CURRENT_VERSION without the "v" (lex-tests checks)
   var JKEY='lex12-blockedwrites',MAXJ=300;
   var AUDIT=/\/rest\/v1\/(lex_log|lex_signins)(\?|$)/;   // the database records the version, never refuses
   var NOISE=/-(presence|appversion|synctest)/;           // lex_data keys that are nobody's edits
@@ -1260,7 +1260,7 @@ function buildExcelFilterPopup(opts){
 //   SYSTEM_YEAR_LABEL = "2026-27"
 //   PLANNING_YEAR_MODE = true  (shows yellow "Planning Year — not yet active" banner)
 //   LS_PREFIX = "lex12-"
-const CURRENT_VERSION = 'v204';
+const CURRENT_VERSION = 'v205';
 const DEBUG=false; // v121: gate verbose logs; console.error/warn stay live
 function dlog(){ if(DEBUG){ try{ console.log.apply(console,arguments); }catch(_){} } }
 // ── Admin allow-list (v109) ───────────────────────────────
@@ -6613,7 +6613,7 @@ function renderStaffCal(el){
   const _allSortedDIs=sortedDateIndices();
   const _termsPresent=[];
   _allSortedDIs.forEach(di=>{const t=_termOfHalf((dates[di]||{}).half);if(t&&!_termsPresent.includes(t))_termsPresent.push(t);});
-  if(!_termsPresent.includes(staffCalTerm))staffCalTerm=_termsPresent[0]||"";
+  if(!_termsPresent.includes(staffCalTerm)){const _ct=_currentTermGuess();staffCalTerm=_termsPresent.includes(_ct)?_ct:(_termsPresent[0]||"");}   // v205: was always the first term
   const _sortedDIs=staffCalTerm?_allSortedDIs.filter(di=>_termOfHalf((dates[di]||{}).half)===staffCalTerm):_allSortedDIs;
   const _htGroups=[];
   _sortedDIs.forEach(di=>{
@@ -7033,9 +7033,9 @@ function renderActCal(el){
   _fHost.appendChild(_viewBar);
   // v192: narrow by term and year, now there are 130+ activities and a year of dates.
   const _rerender=()=>{const m=document.querySelector(".main");if(m){m.innerHTML="";renderActCal(m);}};
-  let _acTerm=_actCalPref("term");
+  let _acTerm=_actCalPref("term-in")===_currentTermGuess()?_actCalPref("term"):"";   // v205: as _termQuickGet
   if(!_acTerm||(_acTerm!=="__ALL__"&&!_termsPresent().includes(_acTerm)))_acTerm=allocTerm()||_currentTermGuess();
-  const _termBar=buildTermQuickBar(_acTerm,v=>{_actCalPref("term",v);_rerender();});
+  const _termBar=buildTermQuickBar(_acTerm,v=>{_actCalPref("term",v);_actCalPref("term-in",_currentTermGuess());_rerender();});
   if(_termBar)_fHost.appendChild(_termBar);
   const _years=[...new Set([].concat(...acts.map(a=>[..._actYearSet(a)])))].filter(n=>n>=7&&n<=13).sort((x,y)=>x-y);
   let _acYear=_actCalPref("yg")||"__ALL__";if(_acYear!=="__ALL__"&&!_years.includes(+_acYear))_acYear="__ALL__";
@@ -8394,10 +8394,11 @@ function applyYgQuick(rows,current){
 
 // ── term narrowing (Results by Date only) ───────────────────────────────
 function _termQuickGet(){
-  try{const v=localStorage.getItem("lex-term-quick");if(v!==null)return v;}catch(_){}
+  // v205: a remembered choice lasts until the current term changes; "Autumn" was kept for good.
+  try{const v=localStorage.getItem("lex-term-quick");if(v!==null&&localStorage.getItem("lex-term-quick-in")===_currentTermGuess())return v;}catch(_){}
   return "";  // resolved to the current term on first render
 }
-function _termQuickSet(v){try{localStorage.setItem("lex-term-quick",v);}catch(_){}}
+function _termQuickSet(v){try{localStorage.setItem("lex-term-quick",v);localStorage.setItem("lex-term-quick-in",_currentTermGuess());}catch(_){}}
 
 // Terms present in the dates list, in school order. "LEX Week" is kept separate so it
 // does not disappear when a term is selected.
@@ -8407,13 +8408,14 @@ function _termsPresent(){
   dates.forEach(d=>{const t=_termOfHalf((d&&d.half)||"");if(t)found.add(t);});
   return order.filter(t=>found.has(t));
 }
-// The term containing today, else the first term that has dates.
-function _currentTermGuess(){
+// The current term, for every screen that opens on one: the term of the next LEX date (the last
+// one, once the year is over), as in the page header. v205: it went by the month, so Autumn
+// lasted until 31 December and Spring ended on 31 March whatever the dates were.
+function _currentTermGuess(todayYmd){
   const present=_termsPresent();
   if(!present.length)return "__ALL__";
-  const m=new Date().getMonth(); // 0=Jan
-  const guess=(m>=8&&m<=11)?"Autumn":(m<=2)?"Spring":(m<=7)?"Summer":"Autumn";
-  return present.includes(guess)?guess:present[0];
+  const di=nextLexDi(todayYmd),t=di==null?"":_termOfHalf((dates[di]&&dates[di].half)||"");
+  return present.includes(t)?t:present[0];
 }
 function buildTermQuickBar(current,onPick){
   const present=_termsPresent();
@@ -10040,7 +10042,8 @@ function renderAllocReport(el){
   const bc=h("div",{className:"card card-pad mb-16"});el.appendChild(bc);
   bc.appendChild(h("div",{style:{fontWeight:700,fontSize:"14px",marginBottom:"8px"}},"Activity breakdown"));
   const halves=_formHalves();
-  if(!window._arHalf||!halves.includes(window._arHalf))window._arHalf=halves[halves.length-1]||halves[0];
+  // v205: open on the half-term of the next LEX date; it opened on the term's second, which may have no choices yet
+  if(!window._arHalf||!halves.includes(window._arHalf)){const _nd=nextLexDi(),_nh=_nd==null?"":dates[_nd].half;window._arHalf=halves.includes(_nh)?_nh:halves[0];}
   const hv=window._arHalf;
   const halfDi=dates.map((_,i)=>i).filter(i=>(dates[i].half||"S1")===hv);
   const running=acts.filter(a=>a.di.some(d=>halfDi.includes(d))&&a.type!=="designation").map(a=>a.n).sort((x,y)=>x.localeCompare(y));
@@ -18826,6 +18829,11 @@ const ctrlRow=h("div",{className:"flex mb-12",style:{gap:"8px",flexWrap:"wrap"}}
 
     const filterInp=h("input",{placeholder:"Filter staff by name or code…",style:{width:"220px",fontSize:"12px",marginBottom:"12px"}});
     tabContent.appendChild(filterInp);
+    // v205: one term at a time, opening on the current one; it showed all 22 dates from September
+    if(!_termsPresent().concat("__ALL__").includes(window._staffCalPortalTerm))window._staffCalPortalTerm=_currentTermGuess();
+    const _scTermBar=buildTermQuickBar(window._staffCalPortalTerm,v=>{window._staffCalPortalTerm=v;tabContent.innerHTML="";buildStaffCalTab();});
+    if(_scTermBar)tabContent.appendChild(_scTermBar);
+    const _scDis=_visibleDateIndices(window._staffCalPortalTerm);
 
     // Compute stats once for all staff
     const stats=getStaffAllocStats();
@@ -18837,7 +18845,7 @@ const ctrlRow=h("div",{className:"flex mb-12",style:{gap:"8px",flexWrap:"wrap"}}
     hdr.appendChild(h("th",{style:{padding:"6px 10px",textAlign:"left",whiteSpace:"nowrap",minWidth:"140px",position:"sticky",left:0,background:"var(--surface)",zIndex:2}},"Staff"));
     hdr.appendChild(h("th",{style:{padding:"6px 8px",textAlign:"center",whiteSpace:"nowrap",minWidth:"70px"}},"This year"));
     hdr.appendChild(h("th",{style:{padding:"6px 8px",textAlign:"center",whiteSpace:"nowrap",minWidth:"65px"}},"YTD"));
-    sortedDateIndices().forEach(di=>{ const d=dates[di];
+    _scDis.forEach(di=>{ const d=dates[di];
       const th=h("th",{style:{padding:"6px 8px",textAlign:"center",minWidth:"100px",whiteSpace:"nowrap"}},
         h("div",{style:{fontWeight:600}},d.label),
         h("div",{style:{fontSize:"9px",color:"var(--text3)",fontWeight:400}},halfLabelShort(d.half))
@@ -18876,7 +18884,7 @@ const ctrlRow=h("div",{className:"flex mb-12",style:{gap:"8px",flexWrap:"wrap"}}
           h("div",{className:"prog-bar",style:{marginTop:"2px"}},h("div",{className:"prog-fill",style:{width:Math.min(Math.min(combinedYTD,1)*100,100)+"%",background:"var(--purple)"}}))
         ));
 
-        sortedDateIndices().forEach(di=>{
+        _scDis.forEach(di=>{
           const sd=saGetDate(di,s.c);
           const td=h("td",{style:{padding:"5px 7px",textAlign:"center",minWidth:"100px",verticalAlign:"top"}});
           if(sd&&sd.split&&sd.a&&sd.b&&sd.a.act!==sd.b.act){
