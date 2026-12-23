@@ -13,7 +13,7 @@
 // banner on every screen. After a reload into a current copy the list is shown, not lost.
 (function(W){
   'use strict';
-  var V=196;                                    // = CURRENT_VERSION without the "v" (lex-tests checks)
+  var V=197;                                    // = CURRENT_VERSION without the "v" (lex-tests checks)
   var JKEY='lex12-blockedwrites',MAXJ=300;
   var AUDIT=/\/rest\/v1\/(lex_log|lex_signins)(\?|$)/;   // the database records the version, never refuses
   var NOISE=/-(presence|appversion|synctest)/;           // lex_data keys that are nobody's edits
@@ -1164,7 +1164,7 @@ function buildExcelFilterPopup(opts){
 //   SYSTEM_YEAR_LABEL = "2026-27"
 //   PLANNING_YEAR_MODE = true  (shows yellow "Planning Year — not yet active" banner)
 //   LS_PREFIX = "lex12-"
-const CURRENT_VERSION = 'v196';
+const CURRENT_VERSION = 'v197';
 const DEBUG=false; // v121: gate verbose logs; console.error/warn stay live
 function dlog(){ if(DEBUG){ try{ console.log.apply(console,arguments); }catch(_){} } }
 // ── Admin allow-list (v109) ───────────────────────────────
@@ -1236,7 +1236,17 @@ const SYSTEM_YEAR_LABEL = "2026-27";
 // v140: the term shown in headers and printed output. The previous term name was
 // hard-coded in eight places, so the system announced the wrong term from September.
 // Update this once a term; nothing else needs touching.
-const TERM_LABEL = "Autumn 2026";
+// v197: the term shown in every header, on the printed staff calendar and in consent reminders.
+// It was typed in as "Autumn 2026", so it would still have said Autumn in January. It is now
+// the term of the next LEX date (the last one, once the year is over).
+function termLabel(todayYmd){
+  const di=nextLexDi(todayYmd),d=di==null?null:dates[di];
+  const t=d?_termOfHalf(d.half||""):"",y=d?parseDateDmy(d.full)[0]:9999;
+  return t&&y!==9999?t+" "+y:SYSTEM_YEAR_LABEL;
+}
+// The term pupils are choosing for, as the reminders to them name it. Those said "Summer Term"
+// all year.
+function formTermName(){return allocTerm()||_termOfHalf(_formHalves()[0]||"")||"this";}
 const PLANNING_YEAR_MODE = false;
 const LEX_LOGO_DATA_URI = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAHwAAABACAYAAADYphNoAAAKMGlDQ1BJQ0MgUHJvZmlsZQAAeJydlndUVNcWh8+9d3qhzTAUKUPvvQ0gvTep0kRhmBlgKAMOMzSxIaICEUVEBBVBgiIGjIYisSKKhYBgwR6QIKDEYBRRUXkzslZ05eW9l5ffH2d9a5+99z1n733WugCQvP25vHRYCoA0noAf4uVKj4yKpmP7AQzwAAPMAGCyMjMCQj3DgEg+Hm70TJET+CIIgDd3xCsAN428g+h08P9JmpXBF4jSBInYgs3JZIm4UMSp2YIMsX1GxNT4FDHDKDHzRQcUsbyYExfZ8LPPIjuLmZ3GY4tYfOYMdhpbzD0i3pol5IgY8RdxURaXky3iWyLWTBWmcUX8VhybxmFmAoAiie0CDitJxKYiJvHDQtxEvBQAHCnxK47/igWcHIH4Um7pGbl8bmKSgK7L0qOb2doy6N6c7FSOQGAUxGSlMPlsult6WgaTlwvA4p0/S0ZcW7qoyNZmttbWRubGZl8V6r9u/k2Je7tIr4I/9wyi9X2x/ZVfej0AjFlRbXZ8scXvBaBjMwDy97/YNA8CICnqW/vAV/ehieclSSDIsDMxyc7ONuZyWMbigv6h/+nwN/TV94zF6f4oD92dk8AUpgro4rqx0lPThXx6ZgaTxaEb/XmI/3HgX5/DMISTwOFzeKKIcNGUcXmJonbz2FwBN51H5/L+UxP/YdiftDjXIlEaPgFqrDGQGqAC5Nc+gKIQARJzQLQD/dE3f3w4EL+8CNWJxbn/LOjfs8Jl4iWTm/g5zi0kjM4S8rMW98TPEqABAUgCKlAAKkAD6AIjYA5sgD1wBh7AFwSCMBAFVgEWSAJpgA+yQT7YCIpACdgBdoNqUAsaQBNoASdABzgNLoDL4Dq4AW6DB2AEjIPnYAa8AfMQBGEhMkSBFCBVSAsygMwhBuQIeUD+UAgUBcVBiRAPEkL50CaoBCqHqqE6qAn6HjoFXYCuQoPQPWgUmoJ+h97DCEyCqbAyrA2bwAzYBfaDw+CVcCK8Gs6DC+HtcBVcDx+D2+EL8HX4NjwCP4dnEYAQERqihhghDMQNCUSikQSEj6xDipFKpB5pQbqQXuQmMoJMI+9QGBQFRUcZoexR3qjlKBZqNWodqhRVjTqCakf1oG6iRlEzqE9oMloJbYC2Q/ugI9GJ6Gx0EboS3YhuQ19C30aPo99gMBgaRgdjg/HGRGGSMWswpZj9mFbMecwgZgwzi8ViFbAGWAdsIJaJFWCLsHuxx7DnsEPYcexbHBGnijPHeeKicTxcAa4SdxR3FjeEm8DN46XwWng7fCCejc/Fl+Eb8F34Afw4fp4gTdAhOBDCCMmEjYQqQgvhEuEh4RWRSFQn2hKDiVziBmIV8TjxCnGU+I4kQ9InuZFiSELSdtJh0nnSPdIrMpmsTXYmR5MF5O3kJvJF8mPyWwmKhLGEjwRbYr1EjUS7xJDEC0m8pJaki+QqyTzJSsmTkgOS01J4KW0pNymm1DqpGqlTUsNSs9IUaTPpQOk06VLpo9JXpSdlsDLaMh4ybJlCmUMyF2XGKAhFg+JGYVE2URoolyjjVAxVh+pDTaaWUL+j9lNnZGVkLWXDZXNka2TPyI7QEJo2zYeWSiujnaDdob2XU5ZzkePIbZNrkRuSm5NfIu8sz5Evlm+Vvy3/XoGu4KGQorBToUPhkSJKUV8xWDFb8YDiJcXpJdQl9ktYS4qXnFhyXwlW0lcKUVqjdEipT2lWWUXZSzlDea/yReVpFZqKs0qySoXKWZUpVYqqoypXtUL1nOozuizdhZ5Kr6L30GfUlNS81YRqdWr9avPqOurL1QvUW9UfaRA0GBoJGhUa3RozmqqaAZr5ms2a97XwWgytJK09Wr1ac9o62hHaW7Q7tCd15HV8dPJ0mnUe6pJ1nXRX69br3tLD6DH0UvT2693Qh/Wt9JP0a/QHDGADawOuwX6DQUO0oa0hz7DecNiIZORilGXUbDRqTDP2Ny4w7jB+YaJpEm2y06TX5JOplWmqaYPpAzMZM1+zArMus9/N9c1Z5jXmtyzIFp4W6y06LV5aGlhyLA9Y3rWiWAVYbbHqtvpobWPNt26xnrLRtImz2WczzKAyghiljCu2aFtX2/W2p23f2VnbCexO2P1mb2SfYn/UfnKpzlLO0oalYw7qDkyHOocRR7pjnONBxxEnNSemU73TE2cNZ7Zzo/OEi55Lsssxlxeupq581zbXOTc7t7Vu590Rdy/3Yvd+DxmP5R7VHo891T0TPZs9Z7ysvNZ4nfdGe/t57/Qe9lH2Yfk0+cz42viu9e3xI/mF+lX7PfHX9+f7dwXAAb4BuwIeLtNaxlvWEQgCfQJ3BT4K0glaHfRjMCY4KLgm+GmIWUh+SG8oJTQ29GjomzDXsLKwB8t1lwuXd4dLhseEN4XPRbhHlEeMRJpEro28HqUYxY3qjMZGh0c3Rs+u8Fixe8V4jFVMUcydlTorc1ZeXaW4KnXVmVjJWGbsyTh0XETc0bgPzEBmPXM23id+X/wMy421h/Wc7cyuYE9xHDjlnIkEh4TyhMlEh8RdiVNJTkmVSdNcN24192Wyd3Jt8lxKYMrhlIXUiNTWNFxaXNopngwvhdeTrpKekz6YYZBRlDGy2m717tUzfD9+YyaUuTKzU0AV/Uz1CXWFm4WjWY5ZNVlvs8OzT+ZI5/By+nL1c7flTuR55n27BrWGtaY7Xy1/Y/7oWpe1deugdfHrutdrrC9cP77Ba8ORjYSNKRt/KjAtKC94vSliU1ehcuGGwrHNXpubiySK+EXDW+y31G5FbeVu7d9msW3vtk/F7OJrJaYllSUfSlml174x+6bqm4XtCdv7y6zLDuzA7ODtuLPTaeeRcunyvPKxXQG72ivoFcUVr3fH7r5aaVlZu4ewR7hnpMq/qnOv5t4dez9UJ1XfrnGtad2ntG/bvrn97P1DB5wPtNQq15bUvj/IPXi3zquuvV67vvIQ5lDWoacN4Q293zK+bWpUbCxp/HiYd3jkSMiRniabpqajSkfLmuFmYfPUsZhjN75z/66zxailrpXWWnIcHBcef/Z93Pd3Tvid6D7JONnyg9YP+9oobcXtUHtu+0xHUsdIZ1Tn4CnfU91d9l1tPxr/ePi02umaM7Jnys4SzhaeXTiXd272fMb56QuJF8a6Y7sfXIy8eKsnuKf/kt+lK5c9L1/sdek9d8XhyumrdldPXWNc67hufb29z6qv7Sern9r6rfvbB2wGOm/Y3ugaXDp4dshp6MJN95uXb/ncun572e3BO8vv3B2OGR65y747eS/13sv7WffnH2x4iH5Y/EjqUeVjpcf1P+v93DpiPXJm1H2070nokwdjrLHnv2T+8mG88Cn5aeWE6kTTpPnk6SnPqRvPVjwbf57xfH666FfpX/e90H3xw2/Ov/XNRM6Mv+S/XPi99JXCq8OvLV93zwbNPn6T9mZ+rvitwtsj7xjvet9HvJ+Yz/6A/VD1Ue9j1ye/Tw8X0hYW/gUDmPP8uaxzGQAAEaZJREFUeNrtXWd4VNXWfvcpM5PJlMykAQkSijSlCRIEPukCKhG9IqKgRCkqTfHeXFBQiiCggKFcIUgTBAThA0RFpCqIgHQMhBICSUifZCbT55yz748zTuCaQBqJhHmfJ0+SyTl7r73fXdZae+0VQimFH/cPGH8X+An3w0+4H37C/fAT7sffH9zJxCs0fvUOKHkWfn29ZoIQAqfTjdjne4JQSpGRbaKEEH/P1GBIlKJOmJEQvx3u38P98BPuh59wP/yE+3GPEJ6Snk1zTOYKa28p6dmVrgEmp2ZWimzlRfZt6s7Nt9D0rLwKyXatlH12rRx9e/1Gzl/e4dKz8ujUBeuQkZOPzJx8arHZEWLQQangwRAChmXAeE02SgFJkgAAbo+AfIsVTpcbKoUCwQYdQgxazImLpY3rR1SKjbfvtzN03sptsNocSMvMpS63gFCjDjzPgWUYsCwDhiFgCANCAKfLA1GUIFEJkkRBQUEpQCnFn9ZI0c8EDEPAcyxYloUoSnB75PdFUYIoSXC5PeA5FgfWzaIR4cF/adOugyexaM0OmMxW6nC6EGzQQaNWgQBgGG+/EdkkohKFIEoQRBGCICLHZIZGrUL9urUwJ24obd7ogRL77Ea2iU5dtB6pGbn0Wno2DHoNVEqFt+3E2yaZG5PZCqvdCaNeg4jwYMx/fxht+EBtX9m3mGV/XLpOt/x0GHMSNsPpcoNjWbkw3xMULMPC4XBCoeTRq2Mb9OnyCKJbNcGjLR68q4b80dMX6Zpt+7Bk/Q/gWBYgMnl/CkdB8WBUBMKMeug0AdAGqhEYoIRKpYCC58F5B4dHEFFodSArrwCpGblISctCTo4JAEGgVg2GEEiUgmEYCKKIYL0Wqb+svG3bfjuVRDf/eAhrtu5D1o0cBOg1oBKFRCUABMTnAJEHgsPpxtB/9MD42P54uHG9MvXb4rXf0X/NXglREkG8ZHMsC5fbA9HpRodHH8JrA3qhZ8fWqB8Z/peyi7XD9x05Q599cwZ4jvN2pgyWIbDanWj7cCMsmDwCrZs1qHJvzfJNu+ioKUug16ohShQEgEQBhgGObZ6HqGIaeTvkmMz08KkkrNu2Hzv2HwMABAYoIUoUHo+A0GA9Lu9OKFWZWbkFdMbnXyNhw48IVKvAsox3RSTe/mNQUGjFi089jtVz3il33838fCP9IH4dQgxaAIDFakeoUY8Z44dg8DPdSJmVtm7RLUm/7tHIt1jlJUmSQCmFw+lGrRADtix+r1rIBoDXBzxB2rV4EBarAwCFJEneLwqPIJa5vFCjnsR0b082xMeRb5dORqN6tWEyW8Ey5JatoDQIDwkiCyaPJMtnjoXHI8Dt9sheLq+MlFK43QKe7NKuQn0QFRkOURTBMAS5+YVo1bQ+9q2deUeyb6ul9+rcGpJEfQsSyzAotDnwwpOdEWLQVasftluHFnC63GAIU8nltiSnti8gjz/6EAosNrBs+cp/+ZmuZEN8HASvPnCz25oQggvJaRWS82RiMjiORb7Zik5tm+Lwpk9Jg7q1SsVJiS2qVycMCp7z7kNFwjZtWLfaTYv6keG4m67/PV/OIE0bRsLucN20A5cNT3ZpR76YOQZWu9NHuChJ0ASqsOKbn5CdV37L4/sDv0OSKJo1rIsDX80qk4AlEq7XqsHzXJF2C1mRMeg01U64QacBwzCgd/F8L+Gj0WAIgdvjQXZeQbkqevGpx8nENwYgL98MnpMVYJVCgdSMXLw398tyyfXp8v+niUkpCA8JwobP4irP8RKgVHi1dK/KQQGGIVAp+WonXB2glE0e6tOHKh3RrZqQl2K6IiMnHw6Xu9zlTBv3MunZqQ1MZis4lpU1f4MWKzfvxqadB8s0kK5cz6Bzv9gCnmOxZNpbKI/5WyLhHMeBZRl5hpMiTZ1hqv8Ylec4EIbc9fP7Ma88LWvWZluFyln20WiEGnVwuT0ghECSKDRqFcZOS8DVtKxSN2Ps9ARkXsvA+2MGIaZHdLmIKJFwQoC/6xF5ZQ+6EZMWFdvprZs1II3rR+DStRsV1arJ4ilvwupw+hwlSgWPvHwLRkxaVDpTbMkm+v23B9C/f3d8OHpQuTvgvvelp2fl0ZOJySXPqlf7ISxYX+F6nu31GHn71Rjk5lvAcyw8ggCDXoPdB09i6sL1t53l+4+epVPmfolmrZog4aNRFZss9zvhx89dhqmgsMS/DxvwBHn80YcrZUmZO/F10vGRZigotIPjWHgEEcFGHWYu2Yi9h0/TkhxDwycugFLBY/Wn4xFq1BM/4RXA2u3775riV6yncOZYaNUqeDyiz1zjOQ4jJi1GcYdEY6YtxeXEZCyaMbpS3Nf3NeG/njhPt+48hJAgXZXV2bRhJPls0nBYrDawDANJolAHKHE1LQujpy655dlFX31Hv/7qe7wz5iW82r97pQzLGkW4JJVebz994Sp9NW4+QAg4jq1SOQc/040MH9gbOSbZPvd4BAQbtNj4/UEsWL2dAsCR0xfp+A8/R/c+HTHvvdcrbQ3iahLhgWrlHZ9Jy8yla7buw/xV2+B0usEp+GoxNZdOH02OnrlEL1xJg0atgiiI0OsCMWXhejwYFUEnfLoKRoMOX376bqXWW6MIP3X+KnJMZmqzu+D2CL6z53yLDdfSs3AiMRlHTiUhPSsPOo0aKpUSlkJbpfvkS4sVH49Fl5cnQpQkEAKwRF7iB46bDZZlsXnxRBR3Dn9fE06p7C+glOLZt2ZAEEVAlABJkr1FkgR4BPk7z0Nl0CI8JAgeQfAFc1SXv6FN84ZkTlwsfXPyYoQY9RAlCRzHwO50oeejD6F7h5aVLtk9TzghMpcMQ7B69juIrB3s+x2gcLo8MBfacSM7D4mXU3HoeCLOJ6dBq1ZBoZDdxNUZmf/GoL7k0PFEuvH7g9Bp1RBFCTpNAH46eBJLN+ykI1/s45/hJaFrhxaoE2a8Ywct+/pHOmn+WjjdbjAsAZWq9zLG7LhY/PDzcQiCCManuasQN3slols2pq2bV17sQY3S0gut9lI9N3xgb7J9ySQoFTwkb/xadWLaovUotDmh4DlZFkrBcyzcHgGxE+Irta4aRTjDlL450a2bkOlvD4bL6kB1XrdatPY7unTRBkwZOwjLZoyBxWIDwzIQJXlpP3U+GcPfX0j9hFcCRr7YhzRuEgVLKVeGysaew6fp2MmL0OPpLpg4cgCJ6RFNxrzSD7km2d/uFkSEGvX4YuMurNy8m/oJrwQM6NvJGx9XtbiSmkmHvP0JwsOMWD5rrO/z+MkjSIc2TWEutIPzzvQgXSDGz/wCZ5NSqJ/wCqJvl3YIUCmqvN4h785FRmYuEj4eh3p1wsj/2ueBapUvKJPjWDhcbrw2Mb5mzvCMHFOVbaqdHmlGIsKNVdq+oRM+o4f3/46J415Gv+7t/6KBN2tYl8RPHgFLoR0sw0AUJeg1avx+9jLe+vA/tEYRPnLyYpqwYWeV1pnw0Zgqq2vOss109Zc70KNvJ8wcP6REc2twTFcyclCfIn+7dz9fsn4n1m7bR2sE4YdOnKert+zBoH5dqrTeRvVql8nO/fcnq+iYaUvL3Onf7j1KJ32yGnWi6mDp9DsHMnw+9S3S9uFGsFjtYH2auxrjPlqG81dS6T1P+LAJ8Yhu1RiNoyL+tvlHduw7RuckbMbQ53qU6b0/Ll2nI95fCIlSLJzyBm6+73U7rJg1DkqlAoJ3P+d5Fja7s9z2+d+G8HdnLacXTifhpZiupXyj6sfEmaQU+tKomYjpGY22DzcqkwCvxs1HZloW3hn+HJ57omOp323ZJIrMm/A6Cgrl83NBkKDXqnHkVBLGTk+g9yThG777mX62YhvCG0Sid+c2d3xedpRUrbPkyvVM+o9RM2F3e/D20GfK9O4LY2fT4yfOo2On1vgkLrbMI/W1Ab3I4JhuyCuw+PbzEKMOi9bswNff/ULvKcKPnblIR01ZAoYhaN+qcakuA3oEsShevgqQfD2TxrwxHZevpuP/HmuFbtEtSl31B/Ff0U0/HIQ+WI/57w0rtwzz3huGqIhwOFxuX6izThOA0dOWICk5jd4ThJ+9eI0+N/pjiKIECiCme3Sp3nO63PLRJrn7E/34ucu0V+xkXEvPBq/kMfyFJ8q0cs1e+g1YjsWQ/t3RvmXjco/RUKOOfPLvWNgdLl+oM89zKLQ5MPifcytpht/Fzvz52Dna9/UPYSooBMsyCDHo0LdL21K9a7HavRcd7y7WbN1Le8d+gOzcArAMgyb1I/FSvy6ktAPlzQ/+A5VKAaNeg3df619heZ7r3ZHE9GgPszceTj5KVePEH1cwYMwsWiHC7Q45akS+dF70uVQJR4mfrdpGnx4xDWaLDdrAAJgLbejUtnmpozvSsvJ8WRxuhlRJx5xX07LoK/+aR2MnxEMQJWgCA2AptOG153uV6v30zDw6cNwcOYuEy4PObZuX+d56ifv5873kdnpLEwQRwQYdvtl5CMPeu/MhC3cbJQVWuwPGIC1Esej4UB2gLLewP/5ygs5Zthn7fjuLIF0gGJ5A9N7t7t+rQ6nL+e1kEjjv5bybEVgB2QDg0rUbdNXmPVj5zU/IyjPDGKQBpRQ2hxMPRIRhSP9udywj22Smz46agdSMHBiDtLDZzVApK891K0f33PqZ4HXKLN+0Cw6Xm341911SZsIXrvkWCp4HaFEIEMswOHfxGh6sV4eGhwSVasSevnCV7j18Blt3/4Yjp5IAACEGHURJAqWAIAioE24slXYOAEdOJ9G9h09Dp1FD8mpuBPKedupCMiJrh5RNj0hKoUdOX8TOX07g52PnkGuyQKdVI9ighSCI4FgWhVYH3nr5qTveiz+blEJfiZuPxEvXEaQLhNsjQBcYgANHzyIlLYtWxixfs3U/WJYBAbklNEsURYQF67FhxwFcT8+mi6e+iZZNou6c8uPQ8fN0ysJ12H/kLHSBARBvXiYJIHgE6LSBiAgPRr2IMNStFQJjkAZKBQ9BlGCzO5FjMiMtMw8paVlIzciB1eaAQsFDExjg1TDlS/IcyyLfYsXzfTph3bx/3rEzduw9SsdOT0BWXoEcvPCnbAQApRAlCQadBrVCDagTZkSdsGCEBusRGKAEpXK4k8VqR47JjBvZJqRm5OJGtglWmx0Mw0KjVoHnWd+KJodJyWId2zIPJV26T83Ipau27Eb8qu0otDugDQyAIMhKJcswcDhdaFC3NmbHDcVTXduVi/Rzl67Rucu3Yt23+6FRBxQFbfzPzsZzLCxWOzTqAIwa/BRGDOyDyFpFWyXJMZnpkvU/IDk1E4mXUpF4+TokSuUZVEwkCCEEgijC4xHhEQSvhl2UXAcEYAgBy7JQ8BwUCh4sI5sRgiBClIqyJAGALd+CjUsnY0Dfzn/piOTUTPrFxl24kW3CmQtXcf5KKpRKBQKUimKCFuQRLwiyXB5vXTcn/vlzNSCMPNgUHAvem/CHgsqZn7zlytmgKEzZJsQO6osVs8bdIt+ew6fp9j1HcDU1C7+fu4TsPDMMOg14npPTe8gOA99+K0fSetA4KgLNGtVFqEGHzu2a3zZNx4pvfqI/HDiOlPQsnL+SBrvThWC9tmgwkqJ0BXIz5foIAdxuARazFSEhQXisTVO0aBKF4QN7yzN884+/Up1GDaNeA4NeAwXP+aJBi/dxERBCvDdMSfHKPaVyuqo/v0sUojdtlVsQ4HILcDpdsDlceKJzm2JrSs/Ko7/8/gdCDDoEaQMRpNOA51i5bqb43AyEkKLljhT/DEVR+q7iol0oBTyCAKfLg6y8fDRtEInaobfGyh0/d5kmp2aiVogBhiANtOoAb58Qn3OIApBECYIkgnpz0FisdhTaHMi3WBEcpEXPjq1LJHz3r6dogcWGUKMeeq0aapUShBCwLAOWZeWsUCC+9kiU+iaTKMoD3mpzwmQuhLnQhi7tW8CfTfk+gz/1pp9wP/yE++En3A8/4X7cA+AAIOlqOmUI8f9XoxoKAjn9Z5MGkYQ7m5RCl329CwqeheTvm5q5jBMCp8uNQU93oX473L+H+1GT8V/X9x1YooEYXQAAAABJRU5ErkJggg==";
 
@@ -1577,6 +1587,16 @@ function _h2(){return _formHalves()[1]||"S2";}
 // parseDateDmy was the top cost of opening Allocate → Results & Overrides on a school laptop.
 // A copy is returned, so a caller that sorts or reverses it cannot disturb the next one. The
 // remembered order is kept on the function itself, so it stays one self-contained function.
+// v197: today's LEX date, or the next one; after the last, the last. null if no date can be read.
+function nextLexDi(todayYmd){
+  const today=todayYmd||_todayYmd();let last=null;
+  for(const di of sortedDateIndices()){
+    const p=parseDateDmy(dates[di]&&dates[di].full);if(p[0]===9999)continue;
+    if(p[0]*10000+p[1]*100+p[2]>=today)return di;
+    last=di;
+  }
+  return last;
+}
 function sortedDateIndices(){
   const key=dates.length+"\u0001"+dates.map(d=>d&&d.full).join("\u0001"),f=sortedDateIndices;
   if(key!==f._key){
@@ -5892,7 +5912,16 @@ function _refocusActSearch(root){
   const i=root&&root.querySelector("input.act-search");
   if(i){i.focus({preventScroll:true});try{const n=i.value.length;i.setSelectionRange(n,n);}catch(_){}}
 }
-function _fitNameBox(ta){if(!ta)return;ta.style.height="auto";ta.style.height=ta.scrollHeight+"px";}
+function _fitNameBox(ta){if(ta)_fitNameBoxes([ta]);}
+// v197: reset every box, measure every box, then set every height. v196 did all three box by
+// box, so the browser laid the whole table out again for each of ~140 activities: opening
+// Settings → Activities went from about 2.4 s to 7.7 s on a school laptop.
+function _fitNameBoxes(list){
+  const b=[...list];
+  b.forEach(t=>{t.style.height="auto";});
+  const hs=b.map(t=>t.scrollHeight);
+  b.forEach((t,i)=>{t.style.height=hs[i]+"px";});
+}
 function _actCalPref(k,v){
   const key="lex12-actcal-"+k;
   try{if(v===undefined)return localStorage.getItem(key)||"";localStorage.setItem(key,v);}catch(_){}
@@ -5990,7 +6019,7 @@ function renderTopbar(){
           setTimeout(()=>{btn.textContent=orig;btn.disabled=false;},1800);
         }
       },"💾 Save now"),
-      h("span",{className:"term-badge"},TERM_LABEL),
+      h("span",{className:"term-badge"},termLabel()),
       h("button",{style:{background:"transparent",border:"1px solid var(--border2)",borderRadius:"var(--radius-sm)",padding:"4px 9px",cursor:"pointer",fontSize:"14px",color:"var(--text2)"},title:"Preferences",onClick:togglePrefPanel},"🎨"),
       h("a",{href:"?view=timetable",target:"_blank",style:{fontSize:"11px",color:"var(--purple)",textDecoration:"none",padding:"4px 8px",border:"1px solid var(--purple)",borderRadius:"4px",whiteSpace:"nowrap"}},"Pupil view ↗"),
       h("a",{href:"#staff",style:{fontSize:"11px",color:"var(--accent)",textDecoration:"none",padding:"4px 8px",border:"1px solid var(--accent)",borderRadius:"4px",whiteSpace:"nowrap"}},"Staff view ↗"),
@@ -6402,7 +6431,7 @@ function renderStaffCal(el){
             td:first-child{font-weight:600;white-space:nowrap;}
             @media print{@page{size:A3 landscape;margin:10mm;}}
           </style></head><body>
-          <h2>LEX Staff Calendar — Clayesmore ${TERM_LABEL}</h2>
+          <h2>LEX Staff Calendar — Clayesmore ${termLabel()}</h2>
           <p style="font-size:9px;color:#666;margin:0 0 8px;">Printed: ${new Date().toLocaleString("en-GB")}</p>
           ${tbl.outerHTML}
           <script>window.onload=()=>{window.print();}<\/script>
@@ -6470,7 +6499,7 @@ function renderStaffCal(el){
   const thead=h("thead",null);
   const hr1=h("tr",null);
   hr1.appendChild(h("th",{className:"sticky-lt",rowspan:"2",style:{minWidth:"150px",verticalAlign:"middle"}},"Staff"));
-  const _sumTh=staffSortTh("summer","Summer","70px");_sumTh.setAttribute("rowspan","2");_sumTh.style.verticalAlign="middle";hr1.appendChild(_sumTh);
+  const _sumTh=staffSortTh("summer","This year","70px");_sumTh.setAttribute("rowspan","2");_sumTh.style.verticalAlign="middle";hr1.appendChild(_sumTh);
   const _ytdTh=staffSortTh("ytd","YTD","58px");_ytdTh.setAttribute("rowspan","2");_ytdTh.style.verticalAlign="middle";hr1.appendChild(_ytdTh);
   _htGroups.forEach(g=>{
     hr1.appendChild(h("th",{colspan:String(g.dis.length),style:{
@@ -6504,7 +6533,7 @@ function renderStaffCal(el){
     );
     tr.appendChild(nameTd);
 
-    // Summer (combined all 6 dates) — n/total sessions count
+    // This year: Saturdays allocated, of every LEX date in the year (v197: was headed "Summer")
     const sumTotal=dates.length;
     const sumN=st.alln||0;
     const sumFrac=sumTotal>0?(sumN/sumTotal):0;
@@ -11033,15 +11062,15 @@ function renderFormGuide(el){
 
   const col1=h("div",null);
   col1.appendChild(h("div",{style:{fontWeight:600,fontSize:"12px",marginBottom:"4px"}},"Form structure"));
-  const steps=["New Google Form → title e.g. ‘LEX "+TERM_LABEL+"’",
+  const steps=["New Google Form → title e.g. ‘LEX "+formTermName()+"’",
     "Settings → Collect email addresses (automatic — becomes Column B)",
     "Q1: House (Dropdown: Manor, Gate, King's, Wolverton) — becomes Column C",
-    "Section break: ‘Summer 1 Choices’",
-    "Q2: S1 First choice (Dropdown — paste S1 list)",
-    "Q3: S1 Second choice (same list + 'No preference')",
-    "Q4: S1 Third choice (same list + 'No preference')",
-    "Section break: 'Summer 2 Choices'",
-    "Q5–7: S2 First/Second/Third choice (paste S2 list)"];
+    "Section break: ‘"+halfLabel(_h1())+" Choices’",
+    "Q2: "+halfLabel(_h1())+" First choice (Dropdown — paste its list)",
+    "Q3: "+halfLabel(_h1())+" Second choice (same list + 'No preference')",
+    "Q4: "+halfLabel(_h1())+" Third choice (same list + 'No preference')",
+    "Section break: ‘"+halfLabel(_h2())+" Choices’",
+    "Q5–7: "+halfLabel(_h2())+" First/Second/Third choice (paste its list)"];
   const ol=h("ol",{style:{fontSize:"11px",lineHeight:"1.9",color:"var(--text2)",paddingLeft:"16px"}});
   steps.forEach(s=>ol.appendChild(h("li",null,s)));
   col1.appendChild(ol);
@@ -12771,7 +12800,7 @@ function renderRA(el){
 
     if(!pupilList.length){spOutput.appendChild(h("div",{className:"alert alert-info"},"No pupils allocated to "+actName+(halfFilter==="both"?"":" in "+(halfLabel(halfFilter)))+"."));return;}
 
-    const halfLbl=halfFilter==="both"?"Summer 1 & 2":halfLabel(halfFilter);
+    const halfLbl=halfFilter==="both"?"All half-terms":halfLabel(halfFilter);
     const card=h("div",{className:"card mb-16"});
     const ch=h("div",{className:"card-header flex-between"});
     ch.appendChild(h("div",null,
@@ -13358,7 +13387,7 @@ function renderNotices(el){
         (_part?" ("+_part+" already placed for "+[...new Set(ygPupils.filter(p=>p._partialCover).map(p=>p._partialCover))].join("/")+")":"")));
       btnRow.appendChild(h("button",{className:"btn btn-ghost btn-sm",onClick:()=>{
         const emails=ygPupils.map(p=>p.email).filter(Boolean).join(", ");
-        let msg="Dear pupil,\n\nYou have not yet submitted your LEX activity choices for Summer Term. Please complete the form as soon as possible.";
+        let msg="Dear pupil,\n\nYou have not yet submitted your LEX activity choices for "+formTermName()+" Term. Please complete the form as soon as possible.";
         if(formUrl)msg+="\n\nForm link: "+formUrl;
         if(guidanceUrl)msg+="\nGuidance booklet: "+guidanceUrl;
         msg+="\n\nThank you.";
@@ -13397,7 +13426,7 @@ function renderNotices(el){
       const guidanceUrl=localStorage.getItem(guidanceUrlKey)||"";
       // Use generic form URL (no per-YG for "all")
       const formUrl=localStorage.getItem(formUrlBaseKey)||"";
-      let msg="Dear pupil,\n\nYou have not yet submitted your LEX activity choices for Summer Term. Please complete the form as soon as possible so we can allocate you to your preferred activities.";
+      let msg="Dear pupil,\n\nYou have not yet submitted your LEX activity choices for "+formTermName()+" Term. Please complete the form as soon as possible so we can allocate you to your preferred activities.";
       if(formUrl)msg+="\n\nForm link: "+formUrl;
       if(guidanceUrl)msg+="\nGuidance booklet: "+guidanceUrl;
       msg+="\n\nThank you.";
@@ -13517,7 +13546,7 @@ function renderNotices(el){
         // Message builder
         function buildMsg(){
           let msg="Dear "+((pupil.pref||pupil.forename)||name)+",\n\n";
-          msg+="It appears that you are missing one or more LEX choices for the Summer Term. This may be because you have not submitted the form, or one or more of your choices were unavailable. We need to allocate you to an activity where this is missing.\n\n";
+          msg+="It appears that you are missing one or more LEX choices for the "+formTermName()+" Term. This may be because you have not submitted the form, or one or more of your choices were unavailable. We need to allocate you to an activity where this is missing.\n\n";
           msg+="Details of missing options:\n";
           detailLines.forEach(l=>msg+="  • "+l+"\n");
           msg+="\nPlease remind yourself of the options by referring to the Guidance Booklet"+(guidanceUrl?" linked here: "+guidanceUrl:"")+".\n\n";
@@ -13686,7 +13715,7 @@ function renderNotices(el){
 
       // Copy all missing consents summary
       el.appendChild(h("button",{className:"btn btn-primary mb-16",onClick:()=>{
-        let allLines=["Missing Parental Consents — LEX "+TERM_LABEL,""];
+        let allLines=["Missing Parental Consents — LEX "+termLabel(),""];
         Object.values(missingByAct).forEach(({act,missing})=>{
           allLines.push(act.n+" ("+missing.length+" missing):");
           missing.forEach(p=>{
@@ -14737,7 +14766,7 @@ function renderAdminActs(el){
   at.appendChild(h("thead",null,h("tr",null,...["Activity","Type","Yr","Cap","Staff needed","Lead & Staff","Venue","Notes","Cost","Billing","Mode","Sess","🚌","Offsite","Consent","RA","Prov RA",...(adminMode?["Lead Wt","Staff Wt"]:[])]
     .concat(["Dates",""]).map((x,i)=>h("th",i===0?{className:"sticky-lt",style:{minWidth:"240px"}}:null,x)))));
   const ab=h("tbody",null);
-  requestAnimationFrame(()=>at.querySelectorAll("textarea.act-name-box").forEach(_fitNameBox));   // v196
+  requestAnimationFrame(()=>_fitNameBoxes(at.querySelectorAll("textarea.act-name-box")));   // v196, v197
   const sortedActsForTable=[...acts].filter(a=>!_asQ||String(a.n||"").toLowerCase().includes(_asQ)).sort((a,b)=>a.n.localeCompare(b.n));   // v196: search
   sortedActsForTable.forEach((a)=>{
     const idx=acts.indexOf(a);
@@ -15929,7 +15958,7 @@ function renderPublicTimetable(){
   const hdr=h("div",{style:{background:"var(--surface)",borderBottom:"1px solid var(--border)",padding:"12px 20px",display:"flex",alignItems:"center",gap:"12px",position:"sticky",top:0,zIndex:50}},
     h("img",{src:LEX_LOGO_DATA_URI,className:"logo-img",alt:"LEX",style:{height:"30px",width:"auto",flexShrink:0}}),
     h("div",null,
-      h("div",{style:{fontWeight:700,fontSize:"15px"}},"LEX — "+TERM_LABEL),
+      h("div",{style:{fontWeight:700,fontSize:"15px"}},"LEX — "+termLabel()),
       h("div",{style:{fontSize:"11px",color:"var(--text3)"}},"Clayesmore Saturday Enrichment Programme · "+CURRENT_VERSION)
     ),
     lastSyncTime?h("div",{style:{marginLeft:"auto",fontSize:"10px",color:"var(--text3)"}},"Updated: "+lastSyncTime.toLocaleString("en-GB",{day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit"})):null,
@@ -17611,7 +17640,7 @@ function renderPupilView(){
   const who=window.__LEX_USER__;
   app.appendChild(h("div",{style:{background:"var(--surface)",borderBottom:"1px solid var(--border)",padding:"12px 16px",display:"flex",alignItems:"center",gap:"10px",position:"sticky",top:0,zIndex:50}},
     h("img",{src:LEX_LOGO_DATA_URI,className:"logo-img",alt:"LEX",style:{height:"30px",width:"auto",flexShrink:0}}),
-    h("div",null,h("div",{style:{fontWeight:700,fontSize:"14px"}},"My LEX"),h("div",{style:{fontSize:"10px",color:"var(--text3)"}},"Clayesmore "+TERM_LABEL+" · "+CURRENT_VERSION)),
+    h("div",null,h("div",{style:{fontWeight:700,fontSize:"14px"}},"My LEX"),h("div",{style:{fontSize:"10px",color:"var(--text3)"}},"Clayesmore "+termLabel()+" · "+CURRENT_VERSION)),
     h("span",{id:"staff-freshness",style:{fontSize:"10px",fontWeight:600,padding:"2px 7px",borderRadius:"10px",whiteSpace:"nowrap",marginLeft:"auto"}}),
     admin?h("a",{href:"#staff",style:{fontSize:"11px",color:"var(--text3)",textDecoration:"none",padding:"4px 8px",border:"1px solid var(--border)",borderRadius:"4px",whiteSpace:"nowrap"}},"Staff view ↗"):null,
     admin?h("a",{href:"#",style:{fontSize:"11px",color:"var(--text3)",textDecoration:"none",padding:"4px 8px",border:"1px solid var(--border)",borderRadius:"4px"}},"Admin ↗"):null,
@@ -17704,7 +17733,7 @@ function renderStaffView(){
   const app=document.getElementById("app");app.innerHTML="";
   app.appendChild(h("div",{style:{background:"var(--surface)",borderBottom:"1px solid var(--border)",padding:"12px 16px",display:"flex",alignItems:"center",gap:"10px",position:"sticky",top:0,zIndex:50}},
     h("img",{src:LEX_LOGO_DATA_URI,className:"logo-img",alt:"LEX",style:{height:"30px",width:"auto",flexShrink:0}}),
-    h("div",null,h("div",{style:{fontWeight:700,fontSize:"14px"}},"LEX Staff Portal"),h("div",{style:{fontSize:"10px",color:"var(--text3)"}},"Clayesmore "+TERM_LABEL+" · "+CURRENT_VERSION)),
+    h("div",null,h("div",{style:{fontWeight:700,fontSize:"14px"}},"LEX Staff Portal"),h("div",{style:{fontSize:"10px",color:"var(--text3)"}},"Clayesmore "+termLabel()+" · "+CURRENT_VERSION)),
     // v156: tell the viewer whether what they are looking at came from the server or from
     // this device's last visit. The staff/pupil view renders from localStorage first and
     // only corrects itself when the background sync lands — so an allocation changed by an
@@ -18582,10 +18611,10 @@ const ctrlRow=h("div",{className:"flex mb-12",style:{gap:"8px",flexWrap:"wrap"}}
 
     // Methodology explainer — collapsible
     const methWrap=h("details",{style:{marginBottom:"10px",fontSize:"11px"}});
-    const methSum=h("summary",{style:{cursor:"pointer",color:"var(--text2)",fontWeight:600,padding:"4px 0"}},"ℹ How Summer and YTD are calculated");
+    const methSum=h("summary",{style:{cursor:"pointer",color:"var(--text2)",fontWeight:600,padding:"4px 0"}},"ℹ How ‘This year’ and YTD are calculated");
     methWrap.appendChild(methSum);
     const methBody=h("div",{style:{padding:"8px 10px",background:"var(--surface2)",borderRadius:"4px",lineHeight:"1.7",color:"var(--text2)"}});
-    methBody.appendChild(h("div",null,h("b",null,"Summer")," — raw count of Saturdays you have an allocated activity this term, shown as n/total (e.g. 3/6). Half-session assignments each count as one date."));
+    methBody.appendChild(h("div",null,h("b",null,"This year")," — raw count of Saturdays you have an allocated activity this year, shown as n/total (e.g. 3/22). Half-session assignments each count as one date."));
     methBody.appendChild(h("div",{style:{marginTop:"4px"}},h("b",null,"YTD")," — weighted fraction of the year's LEX sessions carried so far, including any prior term data loaded by the administrator. Calculated as:"));
     methBody.appendChild(h("div",{style:{fontFamily:"var(--mono)",fontSize:"10px",marginTop:"3px",marginLeft:"10px",color:"var(--text3)"}},"YTD = (current term weighted points ÷ max possible) + prior term YTD"));
     methBody.appendChild(h("div",{style:{marginTop:"4px"}},"Weighting: Lead ×1.5, Support ×1.0, half-session ×0.5. Non-counted designations (e.g. duty roles flagged in Settings) are excluded."));
@@ -18604,7 +18633,7 @@ const ctrlRow=h("div",{className:"flex mb-12",style:{gap:"8px",flexWrap:"wrap"}}
     const thead=h("thead",null);
     const hdr=h("tr",null);
     hdr.appendChild(h("th",{style:{padding:"6px 10px",textAlign:"left",whiteSpace:"nowrap",minWidth:"140px",position:"sticky",left:0,background:"var(--surface)",zIndex:2}},"Staff"));
-    hdr.appendChild(h("th",{style:{padding:"6px 8px",textAlign:"center",whiteSpace:"nowrap",minWidth:"70px"}},"Summer"));
+    hdr.appendChild(h("th",{style:{padding:"6px 8px",textAlign:"center",whiteSpace:"nowrap",minWidth:"70px"}},"This year"));
     hdr.appendChild(h("th",{style:{padding:"6px 8px",textAlign:"center",whiteSpace:"nowrap",minWidth:"65px"}},"YTD"));
     sortedDateIndices().forEach(di=>{ const d=dates[di];
       const th=h("th",{style:{padding:"6px 8px",textAlign:"center",minWidth:"100px",whiteSpace:"nowrap"}},
@@ -19135,7 +19164,7 @@ function renderAdminSync(el){
 
 function renderAdminWeighting(el){
   el.appendChild(h("div",{style:{fontWeight:700,fontSize:"14px",marginBottom:"4px"}},"⚖ Staff Weighting — Explainer & History"));
-  el.appendChild(h("p",{style:{fontSize:"12px",color:"var(--text3)",marginBottom:"16px",lineHeight:"1.7"}},"How the Summer and YTD allocation totals are calculated, and how to import prior-term data."));
+  el.appendChild(h("p",{style:{fontSize:"12px",color:"var(--text3)",marginBottom:"16px",lineHeight:"1.7"}},"How the ‘This year’ and YTD allocation totals are calculated, and how to import prior-term data."));
 
   // ── How it works ──
   const explCard=h("div",{className:"card card-pad mb-16"});
@@ -19147,8 +19176,8 @@ function renderAdminWeighting(el){
   formula.appendChild(h("div",{style:{fontSize:"10px",color:"var(--text3)",marginTop:"4px"}},
     "actWeight: wtLead (default 1.5) if role=Lead, wtStaff (default 1.0) if role=Support",h("br",null),
     "sessMultiplier: 1.0 for full morning (A+B), 0.5 for half morning (A or B only)",h("br",null),
-    "Summer total = Σ score across all Summer dates",h("br",null),
-    "YTD = Summer total + prior term weighted total (imported below)",h("br",null),
+    "This year's total = Σ score across every LEX date",h("br",null),
+    "YTD = this year's total + prior term weighted total (imported below)",h("br",null),
     "Normalised % = YTD ÷ (number of dates × max weight in system)"
   ));
   explCard.appendChild(formula);
@@ -19166,7 +19195,7 @@ function renderAdminWeighting(el){
   });
   exTable.appendChild(extb);explCard.appendChild(exTable);
 
-  explCard.appendChild(h("div",{style:{fontSize:"11px",color:"var(--text2)",lineHeight:"1.6"}},"The Summer column in the staff calendar shows raw score / total dates. The YTD column adds in prior term data. The progress bar normalises to the max possible score in the system (usually wtLead × number of dates)."));
+  explCard.appendChild(h("div",{style:{fontSize:"11px",color:"var(--text2)",lineHeight:"1.6"}},"The ‘This year’ column in the staff calendar shows raw score / total dates. The YTD column adds in prior term data. The progress bar normalises to the max possible score in the system (usually wtLead × number of dates)."));
   el.appendChild(explCard);
 
   // ── Role badges ──
@@ -19254,175 +19283,10 @@ function renderAdminWeighting(el){
     ytdT.appendChild(ytdTb);ytdTw.appendChild(ytdT);ytdCard.appendChild(ytdTw);
     el.appendChild(ytdCard);
   }
-
-  // ── Prior Term Session Editor ──
-  el.appendChild(h("hr",{className:"section-divider"}));
-  el.appendChild(h("div",{style:{fontWeight:700,fontSize:"13px",marginBottom:"4px"}},"🔧 Prior Term Session Editor"));
-  el.appendChild(h("p",{style:{fontSize:"12px",color:"var(--text3)",marginBottom:"4px",lineHeight:"1.6"}},"Click a staff member to expand their sessions. Each session has a weight dropdown (0 = ignore, 1 = support, 1.5 = lead small group, 2 = lead year group). Toggle sessions on/off with the Include checkbox."));
-  el.appendChild(h("p",{style:{fontSize:"11px",color:"var(--amber)",background:"var(--amber-soft,#fffbeb)",padding:"6px 10px",borderRadius:"6px",marginBottom:"12px",lineHeight:"1.6"}},"ℹ The score shown is the raw prior-term total. It will be added to each staff member's Summer score in the YTD column — the combined total is then normalised against the full year's possible sessions."));
-
-  // Global defaults — apply to all sessions of a category as a starting point
-  const wtControls=h("div",{className:"card card-pad mb-12"});
-  wtControls.appendChild(h("div",{style:{fontWeight:600,fontSize:"12px",marginBottom:"8px"}},"Apply defaults to all sessions (overwrites per-session values):"));
-  const wtGrid=h("div",{style:{display:"flex",gap:"12px",flexWrap:"wrap",marginBottom:"10px",alignItems:"flex-end"}});
-
-  function applyDefaultWeights(leadWt, supportWt, halfMult){
-    PRIOR_DATA.forEach(staffData=>{
-      staffData.sessions.forEach(s=>{
-        // Set per-session weight override based on category
-        if(s.cat==="lead") s.wtOverride=leadWt;
-        else if(s.cat==="support") s.wtOverride=supportWt;
-        // Update mult if needed
-        if(halfMult!=null) s.multOverride=s.mult===0.5?halfMult:1.0;
-      });
-    });
-    rebuildEditorScores();
-    // Refresh all visible dropdowns
-    document.querySelectorAll("[data-wt-sel]").forEach(sel=>{
-      const code=sel.getAttribute("data-code");
-      const si=parseInt(sel.getAttribute("data-si"),10);
-      const staff2=PRIOR_DATA.find(s=>s.code===code);
-      if(staff2&&staff2.sessions[si]!=null){
-        sel.value=String(staff2.sessions[si].wtOverride??staff2.sessions[si].wt);
-      }
-    });
-  }
-
-  // Quick-apply buttons
-  wtGrid.appendChild(h("div",null,
-    h("label",{className:"field-label"},"Quick apply:"),
-    h("div",{className:"flex",style:{gap:"6px",flexWrap:"wrap"}},
-      h("button",{className:"btn btn-ghost btn-sm",onClick:()=>applyDefaultWeights(1.5,1.0,null)},"Lead×1.5 / Support×1.0"),
-      h("button",{className:"btn btn-ghost btn-sm",onClick:()=>applyDefaultWeights(2.0,1.0,null)},"Lead×2 / Support×1.0"),
-      h("button",{className:"btn btn-ghost btn-sm",onClick:()=>applyDefaultWeights(1.5,0,null)},"Lead×1.5 / Admin=0"),
-      h("button",{className:"btn btn-ghost btn-sm",onClick:()=>applyDefaultWeights(2.0,0,null)},"Lead×2 / Admin=0")
-    )
-  ));
-  wtControls.appendChild(wtGrid);
-
-  // Import / copy buttons
-  const editorBtnRow=h("div",{className:"flex",style:{gap:"8px",marginTop:"8px"}});
-  editorBtnRow.appendChild(h("button",{className:"btn btn-primary btn-sm",onClick:()=>{
-    let count=0;
-    PRIOR_DATA.forEach(staffData=>{
-      const total=calcStaffTotal(staffData);
-      if(total>0){priorYTD[staffData.code]=round2(total);count++;}
-    });
-    saveAll();logAction("YTD_EDITOR","Imported prior YTD from editor: "+count+" staff");
-    toast("Prior YTD updated — "+count+" staff");
-    const m=document.querySelector(".main");if(m){m.innerHTML="";renderAdmin(m);}
-  }},"⬇ Import All to LEX"));
-  editorBtnRow.appendChild(h("button",{className:"btn btn-ghost btn-sm",onClick:()=>{
-    const lines=PRIOR_DATA.map(s=>`${s.code}\t${round2(calcStaffTotal(s))}`).filter(l=>!l.endsWith('\t0'));
-    navigator.clipboard.writeText(lines.join('\n')).then(()=>toast("Copied "+lines.length+" rows"));
-  }},"📋 Copy TSV"));
-  wtControls.appendChild(editorBtnRow);
-  el.appendChild(wtControls);
-
-  // Staff list
-  const editorWrap=h("div",{className:"card"});
-  const editorBody=h("div",null);
-  editorWrap.appendChild(editorBody);
-  el.appendChild(editorWrap);
-
-  function round2(n){return Math.round(n*1000)/1000;}
-
-  function calcStaffTotal(staffData){
-    return staffData.sessions.reduce((acc,s)=>{
-      if(s.excluded)return acc;
-      // Use per-session override weight if set, else fall back to category default
-      const wt=s.wtOverride!=null?s.wtOverride:s.wt;
-      const mult=s.multOverride!=null?s.multOverride:s.mult;
-      return acc+wt*mult;
-    },0);
-  }
-
-  function rebuildEditorScores(){
-    PRIOR_DATA.forEach(staffData=>{
-      const totalEl=document.getElementById("prior-total-"+staffData.code);
-      if(totalEl)totalEl.textContent=round2(calcStaffTotal(staffData)).toFixed(3);
-    });
-  }
-
-  // Build editor rows
-  PRIOR_DATA.forEach(staffData=>{
-    const total=round2(calcStaffTotal(staffData));
-    const lexStaff=staff.find(s=>s.c===staffData.code||s.n.toLowerCase().startsWith(staffData.surname.toLowerCase()));
-    const matchColor=lexStaff?"var(--green)":"var(--amber)";
-    const matchTitle=lexStaff?"Matched to LEX staff: "+lexStaff.n+" ("+lexStaff.c+")":"⚠ Not matched to LEX staff — code may differ";
-
-    const row=h("div",{style:{borderBottom:"1px solid var(--border)"}});
-    const hdrRow=h("div",{style:{display:"flex",alignItems:"center",gap:"10px",padding:"8px 14px",cursor:"pointer",userSelect:"none"},
-      onClick:()=>{
-        const detail=document.getElementById("prior-detail-"+staffData.code);
-        if(detail)detail.style.display=detail.style.display==="none"?"block":"none";
-      }
-    });
-    hdrRow.appendChild(h("span",{style:{fontWeight:600,minWidth:"130px"}},staffData.surname));
-    hdrRow.appendChild(h("span",{style:{fontFamily:"var(--mono)",fontSize:"10px",color:"var(--text3)",minWidth:"50px"}},staffData.code));
-    hdrRow.appendChild(h("span",{style:{fontSize:"10px",color:matchColor},title:matchTitle},lexStaff?"✓":"⚠"));
-    hdrRow.appendChild(h("span",{style:{marginLeft:"auto",fontWeight:700,fontSize:"13px",color:"var(--accent)"},id:"prior-total-"+staffData.code},total.toFixed(3)));
-    hdrRow.appendChild(h("span",{style:{fontSize:"10px",color:"var(--text3)",marginLeft:"4px"}},"pts"));
-    hdrRow.appendChild(h("span",{style:{fontSize:"9px",color:"var(--text3)",marginLeft:"8px"}},"▶"));
-    row.appendChild(hdrRow);
-
-    // Detail panel — hidden by default
-    const detail=h("div",{id:"prior-detail-"+staffData.code,style:{display:"none",background:"var(--surface2)",padding:"8px 14px",overflowX:"auto"}});
-    const sessT=h("table",{style:{width:"100%",fontSize:"11px",minWidth:"600px"}});
-    sessT.appendChild(h("thead",null,h("tr",null,...["Date","Term","Activity","Sess","Category","Weight","×Mult","Score","Include?"].map(x=>h("th",{style:{padding:"2px 6px",textAlign:"left",whiteSpace:"nowrap"}},x)))));
-    const sessTb=h("tbody",null);
-
-    staffData.sessions.forEach((s,si)=>{
-      const catColor=s.cat==="lead"?"var(--accent)":"var(--text2)";
-      const effWt=s.wtOverride!=null?s.wtOverride:s.wt;
-      const effMult=s.multOverride!=null?s.multOverride:s.mult;
-      const sessScore=s.excluded?0:round2(effWt*effMult);
-
-      // Weight dropdown
-      const wtSel=h("select",{
-        style:{fontSize:"11px",width:"60px"},
-        "data-wt-sel":"1","data-code":staffData.code,"data-si":String(si),
-        onChange:e=>{
-          s.wtOverride=parseFloat(e.target.value);
-          const scoreCell=document.getElementById(`prior-score-${staffData.code}-${si}`);
-          const newScore=s.excluded?0:round2(s.wtOverride*(s.multOverride??s.mult));
-          if(scoreCell)scoreCell.textContent=newScore.toFixed(3);
-          const totalEl=document.getElementById("prior-total-"+staffData.code);
-          if(totalEl)totalEl.textContent=round2(calcStaffTotal(staffData)).toFixed(3);
-        }
-      });
-      [[0,"0 — ignore"],[1.0,"1.0"],[1.5,"1.5"],[2.0,"2.0"]].forEach(([v,l])=>{
-        const o=h("option",{value:String(v)},l);
-        if(effWt===v)o.selected=true;
-        wtSel.appendChild(o);
-      });
-
-      const inclEl=h("input",{type:"checkbox",checked:!s.excluded,
-        onChange:e=>{
-          s.excluded=!e.target.checked;
-          const totalEl=document.getElementById("prior-total-"+staffData.code);
-          if(totalEl)totalEl.textContent=round2(calcStaffTotal(staffData)).toFixed(3);
-          tr.style.opacity=s.excluded?"0.35":"1";
-        }
-      });
-
-      const tr=h("tr",{style:{opacity:s.excluded?"0.35":"1"}},
-        h("td",{style:{padding:"2px 6px",whiteSpace:"nowrap",color:"var(--text2)"}},s.date),
-        h("td",{style:{padding:"2px 6px",color:"var(--text3)",fontSize:"10px"}},s.term),
-        h("td",{style:{padding:"2px 6px",maxWidth:"240px",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"},title:s.act},s.act),
-        h("td",{style:{padding:"2px 6px",fontFamily:"var(--mono)",fontSize:"10px"}},s.sess),
-        h("td",{style:{padding:"2px 6px",color:catColor,fontWeight:600,fontSize:"10px"}},s.cat),
-        h("td",{style:{padding:"2px 6px"}},wtSel),
-        h("td",{style:{padding:"2px 6px",color:"var(--text3)",fontSize:"10px"}},effMult===0.5?"×0.5":"×1.0"),
-        h("td",{id:`prior-score-${staffData.code}-${si}`,style:{padding:"2px 6px",fontWeight:600,color:"var(--accent)"}},sessScore.toFixed(3)),
-        h("td",{style:{padding:"2px 6px",textAlign:"center"}},inclEl)
-      );
-      sessTb.appendChild(tr);
-    });
-    sessT.appendChild(sessTb);detail.appendChild(sessT);
-    row.appendChild(detail);
-    editorBody.appendChild(row);
-  });
+  // v197: a "Prior Term Session Editor" stood here. It read PRIOR_DATA, last year's staff
+  // sessions, which has never been in this file, so opening Weighting threw part-way, and
+  // coming back to Settings with Weighting open left a blank page. Prior totals are pasted or
+  // edited above.
 }
 
 function renderAdminLog(el){

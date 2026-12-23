@@ -2241,7 +2241,7 @@ S("Structural integrity");
   console.log(`  version: ${ver}`);
   t("a version constant is present", !!ver);
   t("planning mode is off (live system)", /\nconst PLANNING_YEAR_MODE = false;/.test(src));
-  t("term label is a single constant", /const TERM_LABEL = "/.test(src));
+  t("the term label is worked out from the dates, not typed in (v197)", !/TERM_LABEL/.test(src) && !/=\s*"(Autumn|Spring|Summer) 20\d\d"/.test(src));
   t("no hard-coded previous term remains", !src.includes("Summer 2026"));
   // The site root forwards to the live file, keeping #staff / #pupil (old bookmarks used to open
   // last year's app). Fails at a year rollover until index.html points at the new year's file.
@@ -4138,6 +4138,45 @@ function v196Tests() {
   t("the Activities calendar's name column wraps", has('padding:"3px 6px",whiteSpace:"normal",minWidth:"130px",maxWidth:"180px",overflowWrap:"anywhere"'));
 }
 
+function v197Tests() {
+  S("v197 — the term follows the calendar; Weighting opens; name boxes measured in one pass");
+  // Invented dates, deliberately out of order.
+  const D = [{ full: "13/03/2027", half: "Sp2" }, { full: "12/09/2026", half: "A1" }, { full: "05/12/2026", half: "A2" }, { full: "09/01/2027", half: "Sp1" }, { full: "", half: "Sp1" }, { full: "26/06/2027", half: "S2" }];
+  const T = (dates, ao) => new Function("dates", "allocOverrides", `const SYSTEM_YEAR_LABEL="2026-27";function _todayYmd(){return 20261223;}
+    ${["function parseDateDmy(", "function sortedDateIndices(){", "function _termsPresent(){", "function allocTerm(){", "function _formHalves(){", "function nextLexDi(todayYmd){", "function termLabel(todayYmd){"].map(a => grab(a, "\r\n}", a)).join("\n")}
+    ${grab("function _termOfHalf(half){", "\r\n", "_termOfHalf")}
+    ${grab("function formTermName(){", "\r\n", "formTermName")}
+    return {nextLexDi,termLabel,formTermName};`)(dates, ao || {});
+  const W = T(D);
+  t("the next LEX date: today counts, whatever order dates are stored in", W.nextLexDi(20261204) === 2 && W.nextLexDi(20261205) === 2 && W.nextLexDi(20261206) === 3);
+  t("…after the last date of the year, the last one; no readable dates, none", W.nextLexDi(20270801) === 5 && T([{ full: "" }]).nextLexDi(20261223) === null && T([]).nextLexDi() === null);
+  t("before the year starts, the first date", W.nextLexDi(20260801) === 1);
+  t("the label is the next date's term and year: Autumn on 5 Dec, Spring from the 6th", W.termLabel(20261205) === "Autumn 2026" && W.termLabel(20261206) === "Spring 2027" && W.termLabel(20270401) === "Summer 2027", W.termLabel(20261206));
+  t("…today by default, and the year if there are no dates", W.termLabel() === "Spring 2027" && T([]).termLabel() === "2026-27");
+  t("reminders name the term being allocated", T(D, { _term: "Spring" }).formTermName() === "Spring" && T(D).formTermName() === "Autumn");
+  t("no reminder to pupils says Summer whatever the term", !/for (the )?Summer Term/.test(src) && src.split('"+formTermName()+" Term').length - 1 === 3);
+  t("the staff total over every date is headed This year, not Summer", has('staffSortTh("summer","This year","70px")') && !has('minWidth:"70px"}},"Summer"'));
+
+  // The real Weighting screen, run to the end over a fake page.
+  const mk = () => ({ children: [], appendChild(c) { this.children.push(c); return c; } });
+  const h = (tag, a, ...ch) => { const n = mk(); n.tag = tag; n.attrs = a || {}; ch.flat(Infinity).forEach(c => { if (c != null && c !== false) n.children.push(c); }); return n; };
+  const words = n => typeof n === "string" ? n : (n.children || []).map(words).join(" ");
+  const weight = prior => { const el = mk(); let err = null;
+    try { new Function("h", "staff", "priorYTD", "el", grab("function renderAdminWeighting(el){", "\r\n}\r\n\r\nfunction renderAdminLog", "renderAdminWeighting").replace(/\r\nfunction renderAdminLog$/, "") + "\nrenderAdminWeighting(el);")(h, [{ c: "AAA", n: "Example" }], prior, el); } catch (e) { err = e.message; }
+    return { err, text: words(el) }; };
+  const w1 = weight({}), w2 = weight({ AAA: 0.4 });
+  t("THE REPORT: the Weighting screen draws to the end without an error", w1.err === null && w2.err === null, w1.err || w2.err);
+  t("…with the explanation, the import and the prior totals", /How weighting works/.test(w1.text) && /Import Prior Term YTD/.test(w1.text) && /No prior YTD data loaded/.test(w1.text) && /Example/.test(w2.text));
+  t("nothing reads last year's missing staff data", !/PRIOR_DATA\b[.[]/.test(src));
+
+  // Name boxes: every reset, then every measurement, then every height.
+  const log = [];
+  const box = i => ({ style: { set height(v) { log.push("w" + (v === "auto" ? "auto" : "px") + i); } }, get scrollHeight() { log.push("r" + i); return 20 + i; } });
+  new Function("list", grab("function _fitNameBoxes(list){", "\r\n}", "_fitNameBoxes") + "\n_fitNameBoxes(list);")([box(0), box(1), box(2)]);
+  t("THE SLOWDOWN: name boxes are all measured before any is resized", log.join() === "wauto0,wauto1,wauto2,r0,r1,r2,wpx0,wpx1,wpx2", log.join());
+  t("…and the table uses that", has("_fitNameBoxes(at.querySelectorAll(\"textarea.act-name-box\"))"));
+}
+
 // ── summary ──────────────────────────────────────────────────────────────────
 (async () => {
   try { await p0Tests(); }
@@ -4182,6 +4221,8 @@ function v196Tests() {
   catch (e) { fail++; failures.push("v195 → the tests threw: " + e.message); console.log("  FAIL  the v195 tests threw — " + (e.stack || e)); }
   try { v196Tests(); }
   catch (e) { fail++; failures.push("v196 → the tests threw: " + e.message); console.log("  FAIL  the v196 tests threw — " + (e.stack || e)); }
+  try { v197Tests(); }
+  catch (e) { fail++; failures.push("v197 → the tests threw: " + e.message); console.log("  FAIL  the v197 tests threw — " + (e.stack || e)); }
   try { await v186Tests(); }
   catch (e) { fail++; failures.push("v186 → the tests threw: " + e.message); console.log("  FAIL  the v186 tests threw — " + (e.stack || e)); }
   try { await blockTests(); }
