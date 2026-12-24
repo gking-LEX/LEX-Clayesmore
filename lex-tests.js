@@ -5022,6 +5022,30 @@ async function v213Tests() {
   R = x.U.read(x.U.text(csv(x.S.sat(B.pupils.filter(q => q.email), B.dates.map((_, i) => i))))); pl = x.U.dates(R, { past: true });
   t("real data: the whole year's Saturdays go out and come back with nothing to change", R.dateCols.length === B.dates.length && !pl.writes.length && !pl.bad.size && !pl.noPupil.length, JSON.stringify([R.dateCols.length, pl.writes.slice(0, 2).map(q => [q.di, q.from, q.act]), [...pl.bad].slice(0, 4)]));
 }
+function v214Tests() {
+  S("v214 — disbursement half-term buttons, and sorting staff timetables by activity");
+  const D = [{ full: "13/03/2027", half: "Sp2" }, { full: "12/09/2026", half: "A1" }, { full: "05/12/2026", half: "A2" }, { full: "09/01/2027", half: "Sp1" }, { full: "21/11/2026", half: "A2" }];
+  const T = ds => new Function("dates", `function _todayYmd(){return 20261224;}
+    ${["function parseDateDmy(", "function sortedDateIndices(){", "function _diHasHappened(di,todayYmd){", "function lastHalfDone(todayYmd){"].map(a => grab(a, "\r\n}", a)).join("\n")}
+    ${grab("function halvesInOrder(){", "\r\n", "halvesInOrder")}
+    return {halvesInOrder,lastHalfDone};`)(ds);
+  const W = T(D);
+  t("half-terms are listed in date order, once each, and only those with dates", W.halvesInOrder().join() === "A1,A2,Sp1,Sp2", W.halvesInOrder().join());
+  t("billing opens on the last half-term that has finished", W.lastHalfDone() === "A2" && W.lastHalfDone(20261205) === "A1" && W.lastHalfDone(20261206) === "A2", W.lastHalfDone());
+  t("…and on none before one has", W.lastHalfDone(20260901) === "" && T([]).lastHalfDone() === "");
+  // The buttons and what they clear must be in the same block.
+  const a = src.indexOf("const disbDiv=h("), b = src.indexOf('onClick:e=>{window._disbHalf=v;disbDiv.innerHTML=""'), c = src.indexOf('Set up dates, import pupils with account codes');
+  t("the results box is made before the buttons that clear it, and once", a > 0 && a < b && b < c && src.split("const disbDiv=").length === 2);
+  // The real sort, run on its own: anything it can't reach throws.
+  const list = [{ email: "c@x.test", surname: "Cole" }, { email: "a@x.test", surname: "Ash" }, { email: "b@x.test", surname: "Birch" }, { email: "d@x.test", surname: "Dale" }];
+  const got = { "a@x.test": "Golf", "b@x.test": "Chess", "c@x.test": "Golf", "d@x.test": "__UNASSIGNED__" };
+  const sort = new Function("window", "getEffectiveAllocOnDate", "buildEngMap", "normEmail", "cmpPupilYgSurname",
+    grab("    function sortPupils(list){", "\r\n    }", "sortPupils") + "\nreturn sortPupils;")(
+    { _staffTTSort: "alpha-act", _staffTTSortDate: 1 }, ne => got[ne] || null, () => ({}), e => e.toLowerCase(), (x, y) => x.surname.localeCompare(y.surname));
+  let o = ""; try { o = sort(list).map(p => p.surname).join(); } catch (e) { o = e.message; }
+  t("staff can sort timetables by what pupils do on a date; those with nothing come last", o === "Birch,Ash,Cole,Dale", o);
+}
+
 // ── summary ──────────────────────────────────────────────────────────────────
 (async () => {
   try { await p0Tests(); }
@@ -5098,6 +5122,8 @@ async function v213Tests() {
   catch (e) { fail++; failures.push("v212 → the tests threw: " + e.message); console.log("  FAIL  the v212 tests threw — " + (e.stack || e)); }
   try { await v213Tests(); }
   catch (e) { fail++; failures.push("v213 → the tests threw: " + e.message); console.log("  FAIL  the v213 tests threw — " + (e.stack || e)); }
+  try { v214Tests(); }
+  catch (e) { fail++; failures.push("v214 → the tests threw: " + e.message); console.log("  FAIL  the v214 tests threw — " + (e.stack || e)); }
   try { await v186Tests(); }
   catch (e) { fail++; failures.push("v186 → the tests threw: " + e.message); console.log("  FAIL  the v186 tests threw — " + (e.stack || e)); }
   try { await blockTests(); }

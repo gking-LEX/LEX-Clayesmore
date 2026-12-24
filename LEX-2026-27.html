@@ -13,7 +13,7 @@
 // banner on every screen. After a reload into a current copy the list is shown, not lost.
 (function(W){
   'use strict';
-  var V=213;                                    // = CURRENT_VERSION without the "v" (lex-tests checks)
+  var V=214;                                    // = CURRENT_VERSION without the "v" (lex-tests checks)
   var JKEY='lex12-blockedwrites',MAXJ=300;
   var AUDIT=/\/rest\/v1\/(lex_log|lex_signins)(\?|$)/;   // the database records the version, never refuses
   var NOISE=/-(presence|appversion|synctest)/;           // lex_data keys that are nobody's edits
@@ -1281,7 +1281,7 @@ function buildExcelFilterPopup(opts){
 //   SYSTEM_YEAR_LABEL = "2026-27"
 //   PLANNING_YEAR_MODE = true  (shows yellow "Planning Year — not yet active" banner)
 //   LS_PREFIX = "lex12-"
-const CURRENT_VERSION = 'v213';
+const CURRENT_VERSION = 'v214';
 const DEBUG=false; // v121: gate verbose logs; console.error/warn stay live
 function dlog(){ if(DEBUG){ try{ console.log.apply(console,arguments); }catch(_){} } }
 // ── Admin allow-list (v109) ───────────────────────────────
@@ -1870,6 +1870,12 @@ function _resolveDateHeaderToDi(hdr){
   return dates.findIndex(d=>{const f=(d.full||"").split("/").map(Number);return f.length===3&&f[0]===p.d&&f[1]===p.mo&&(p.y==null||f[2]===p.y);});
 }
 function _termOfHalf(half){if(half==="A1"||half==="A2")return "Autumn";if(half==="Sp1"||half==="Sp2")return "Spring";if(half==="S1"||half==="S2")return "Summer";return half||"";}
+// v214: the half-terms that have dates, in date order.
+function halvesInOrder(){return [...new Set(sortedDateIndices().map(di=>(dates[di]&&dates[di].half)||"S1"))];}
+// The latest half-term whose Saturdays have all gone by: the one there is something to bill for.
+function lastHalfDone(todayYmd){
+  return halvesInOrder().filter(hv=>dates.every((d,di)=>!d||(d.half||"S1")!==hv||_diHasHappened(di,todayYmd))).pop()||"";
+}
 function halfLabelShort(half){
   const m={A1:"Aut 1",A2:"Aut 2",Sp1:"Spr 1",Sp2:"Spr 2",S1:"Sum 1",S2:"Sum 2","LEX Week":"LEX Wk"};
   return m[half]||half||"";
@@ -13953,27 +13959,30 @@ function renderRA(el){
   ));
 
   // Half-term selector
-  if(!window._disbHalf)window._disbHalf="S1";
+  // v214: the buttons cleared disbDiv, which was made further down inside an else, so every click
+  // threw. The choice was remembered, but nothing showed it, and it started on Summer 1.
+  const disbDiv=h("div",null),disbHalves=halvesInOrder();
+  if(!disbHalves.includes(window._disbHalf))window._disbHalf=lastHalfDone()||disbHalves[0]||"";
   const htRow=h("div",{style:{display:"flex",gap:"8px",marginBottom:"12px",alignItems:"center"}});
   htRow.appendChild(h("span",{style:{fontSize:"12px",color:"var(--text2)"}},"Half-term:"));
-  [["S1","Summer 1"],["S2","Summer 2"],["LEX Week","LEX Week"],["A1","Autumn 1"],["A2","Autumn 2"],["Sp1","Spring 1"],["Sp2","Spring 2"]].forEach(([v,l])=>{
-    htRow.appendChild(h("button",{
+  disbHalves.forEach(v=>{
+    htRow.appendChild(h("button",{"aria-pressed":String(window._disbHalf===v),
       className:"btn btn-xs "+(window._disbHalf===v?"btn-primary":"btn-ghost"),
-      onClick:()=>{window._disbHalf=v;disbDiv.innerHTML="";},
-    },l));
+      onClick:e=>{window._disbHalf=v;disbDiv.innerHTML="";
+        htRow.querySelectorAll("button").forEach(b=>{const on=b===e.currentTarget;b.className="btn btn-xs "+(on?"btn-primary":"btn-ghost");b.setAttribute("aria-pressed",String(on));});},
+    },halfLabel(v)));
   });
   el.appendChild(htRow);
 
   if(!dates.length||!pupils.length||!allocRes){
     el.appendChild(h("div",{className:"alert alert-info mb-16"},"Set up dates, import pupils with account codes, and run allocation first."));
   } else {
-    const disbDiv=h("div",null);
     const disbBtn=h("button",{className:"btn btn-primary",onClick:()=>{
       disbDiv.innerHTML="";
       // allocations precomputed below in _disbCache
       const disbRows=[];
       const missingCodes=[];
-      const halfFilter=window._disbHalf||"S1";
+      const halfFilter=window._disbHalf;
 
       const activeDates=dates.map((d,di)=>({d,di})).filter(({d})=>d.half===halfFilter);
       if(!activeDates.length){disbDiv.appendChild(h("div",{className:"alert alert-warn"},"No dates found for "+halfFilter+". Check Settings \u2192 Dates."));return;}
@@ -19381,10 +19390,11 @@ const ctrlRow=h("div",{className:"flex mb-12",style:{gap:"8px",flexWrap:"wrap"}}
       const s=window._staffTTSort;
       if(s==="tutor") return [...list].sort((a,b)=>(a.tutor||"").localeCompare(b.tutor||"")||(a.surname||"").localeCompare(b.surname||""));
       if(s==="alpha-act"&&window._staffTTSortDate!==null){
-        const di2=window._staffTTSortDate;
+        const di2=window._staffTTSortDate,eng=buildEngMap();
+        // v214: this called getPupilAct, which only exists inside buildYgContent, so picking a date threw.
+        const on=p=>{const v=getEffectiveAllocOnDate(normEmail(p.email),di2,eng);return v&&v!=="__UNASSIGNED__"?v:"zzz";};
         return [...list].sort((a,b)=>{
-          const aa=getPupilAct(a.email,di2)||"zzz";
-          const bb=getPupilAct(b.email,di2)||"zzz";
+          const aa=on(a),bb=on(b);
           return aa.localeCompare(bb)||(a.surname||"").localeCompare(b.surname||"");
         });
       }
