@@ -398,8 +398,8 @@ t("delete only cascades when no response remains", has("const _stillHasResponse=
 
 // ════════════════════════════════════════════════════════════════════════════
 S("v153 — Missing submissions respect per-date allocation");
-t("cover is consulted per form half", has("_centralCoverFor(ne2,half)"));
-t("cover must apply to every half to excuse a pupil", has("c.covered>=c.total"));
+t("cover is consulted per form half", has("_centralCoverFor(ne,hf)"));
+t("cover must apply to every half to excuse a pupil", has("cov.length>=halves.length"));
 t("partly-covered pupils are still listed", has("p._partialCover="));
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -1020,6 +1020,11 @@ var ENG_SRC = [
   grab("function getPupilsOnActDate(", "\r\n}", "getPupilsOnActDate"),
   grab("function ygRank(yg){", "\r\n}", "ygRank"),
   grab("function cmpPupilYgSurname(", "\r\n}", "cmpPupilYgSurname"),
+  // v212: steps and downloads
+  ...["unknownChoiceNames(){", "pupilsWithoutPlace(){", "allocStepNotes(){", "saturdayRows(list,dis){", "choiceRows(list){", "attendanceRows(list,dis,cache){", "responseRows(){",
+    "letterRows(people,dis,placeOf){", "registerActNames(di){", "pupilsMissingChoices(){", "buildAllocCache(emails,diList){", "getPupilHalfInfo(ne,half,engMap){", "formatPupilHalfDisplay(info,halfOvr){",
+    "resolveFormPupil(submitted,ix){", "unresolvedResponses(){", "_familyEmailIndex(){", "_pupilFamilyEmails(p){", "_pcIsFamily(rel){"].map(f => grab("function " + f, "\r\n}", f)),
+  grab("function csvCell(v){", "\r\n", "csvCell"), grab("const PC_NON_FAMILY=", "\r\n", "PC_NON_FAMILY"), grab("const SPECIAL_ALLOCS=", "\r\n", "SPECIAL_ALLOCS"),
   // v210: pupils who have left
   grab("function _leaverKeeps(ne,di){", "\r\n", "_leaverKeeps"),
   grab("function leaversWithEntries(){", "\r\n}", "leaversWithEntries"),
@@ -1061,6 +1066,7 @@ var ENG = (w) => new Function("W", `
   return {run(){runAllocEngineV12();return {res:allocRes,log:allocLog,wl:waitingList};},
     go(keep){runAllocEngineV12(keep);return {res:allocRes,log:allocLog,wl:waitingList,run:_allocLastRun};},
     leavers,emptied,find:findPupilOrLeaver,roster:findPupilByEmail,label:_leaverLabel,remember:rememberLeavers,unnamed:unnamedLeavers,nameFrom:nameLeaversFrom,leftOn:leaversOnDates,onDate:getPupilsOnActDate,
+    S:{names:unknownChoiceNames,noPlace:pupilsWithoutPlace,notes:allocStepNotes,sat:saturdayRows,choice:choiceRows,att:attendanceRows,resp:responseRows,letter:letterRows,regs:registerActNames,missing:pupilsMissingChoices,cell:csvCell},
     left:leaversWithEntries,clearLeft:clearFutureEntries,get forms(){return formData;},get wait(){return waitingList;},att:attendance,
     undo:undoChange,canUndo:_canUndo,state:_pupilState,note:_noteUndo,get undos(){return _undoList;},
     fresh(){_engMapCache=null;_allAllocEmailsCache=null;},busy:busiestDayCounts,perDay:getCountPerActDate,onDates:allocCountsOnDates,ifFull:confirmIfFull,asked,
@@ -4624,7 +4630,7 @@ function v207Tests() {
   w = W({ online: true, pendingDel: { ["1|" + e("ann")]: true } }); go(w, "ann", { di: 1 }, "Chess");
   t("a per-date move goes to the cloud, and a delete still waiting for that day is dropped", w.sent.length === 1 && w.sent[0].activity === "Chess" && !w.pendingDel["1|" + e("ann")]);
 
-  t("the button is on every Allocate screen", grab("function renderAlloc(el){", "// Sub-tabs", "renderAlloc head").includes('onClick:()=>openMovePupil()},"Move a pupil")'));
+  t("the button is on every Allocate screen", grab("function renderAlloc(el){", "// v212: the five jobs", "renderAlloc head").includes('onClick:()=>openMovePupil()},"Move a pupil")'));
   t("after changing one pupil the message says nobody else was moved", has("_allocRunSummary(true)") && w.summary(true).startsWith("Nobody else was moved."));
 
   if (!BK) { skip++; console.log("  SKIP  no backup — real-data moves"); return; }
@@ -4864,6 +4870,68 @@ async function v211Tests() {
   t("real data: three pupils taken off are named again from the backup, and no count moves", got >= 1 && got <= 3 && R.unnamed().length === u0 - got && JSON.stringify(R.perDay()) === c0, got + " named of " + u0);
 }
 
+function v212Tests() {
+  S("v212 — Allocation in five steps; every download in one place");
+  const D = [["12/12/2026", "A2"], ["09/01/2027", "Sp1"], ["16/01/2027", "Sp1"], ["27/02/2027", "Sp2"]].map(([full, half]) => ({ full, label: "Sat " + full.slice(0, 5), half }));
+  const e = x => x + "@example.test", P = (x, o) => Object.assign({ email: e(x), yg: "Year 10", forename: x, surname: "Zz" + x, house: "G", tutor: "TU" }, o);
+  const A = [{ n: "Golf", cap: 5, di: [0, 1, 2, 3] }, { n: "Chess", cap: 5, di: [1, 2, 3] }, { n: "Art", cap: 5, di: [3] }, { n: "Prep", cap: 5, di: [1] }];
+  const F = (x, c, d) => ({ email: e(x), timestamp: "01/01/2027 10:00:00", house: "G", s1c1: c[0] || "", s1c2: c[1] || "", s1c3: c[2] || "", s2c1: (d || [])[0] || "", s2c2: (d || [])[1] || "", s2c3: "" });
+  const R = (x, half, a) => ({ email: e(x), half, alloc: a, st: "1ST", lvl: 1 });
+  const W = o => ENG(Object.assign({ acts: A, dates: D, ao: { _term: "Spring" }, today: 20270101,
+    pupils: [P("ann"), P("bob"), P("cat"), P("dan", { yg: "Year 9" }), P("eve")],
+    fd: [F("ann", ["Golf", "Chess"], ["Art"]), F("bob", ["Chess", "Golf"], ["Art"]), F("cat", ["Golf"], [])],
+    res: [R("ann", "Sp1", "Golf"), R("ann", "Sp2", "Art"), R("bob", "Sp1", "Golf"), R("bob", "Sp2", "Chess"), R("cat", "Sp1", null)] }, o));
+
+  // ── the steps ──
+  let w = W();
+  t("each step says how it stands", JSON.stringify(w.S.notes()) === JSON.stringify({ paste: "3 responses", check: "All clear", run: "1 without a place" }), JSON.stringify(w.S.notes()));
+  t("…with nothing uploaded, and before a run", W({ fd: [] }).S.notes().paste === "Nothing yet" && W({ res: [] }).S.notes().run === "Not run yet");
+  t("…last term's results are not this term's run", W({ res: [R("ann", "A2", "Golf")] }).S.notes().run === "Not run yet");
+  t("without a place: a half they didn't choose for doesn't count, one they did does", w.S.noPlace().join() === e("cat"));
+  t("…and a place given by hand, or Saturday by Saturday, counts as one", !W({ ao: { _term: "Spring", sp1: { [e("cat")]: "Chess" } } }).S.noPlace().length && !W({ ado: { ["1|" + e("cat")]: "Chess" } }).S.noPlace().length);
+  w = W({ fd: [F("ann", ["Golf ", "Gollf"], ["Chess (additional charge)"]), F("nobody", ["Golf"], [])] });
+  t("Check counts wrong names and responses with no pupil, but not a name with its charge note", w.S.names().join() === "Gollf" && w.S.notes().check === "2 to fix", w.S.names().join("|"));
+
+  // ── who still has to choose ──
+  w = W({ ado: { ["1|" + e("dan")]: "Golf", ["2|" + e("dan")]: "Golf", ["3|" + e("dan")]: "Golf", ["1|" + e("eve")]: "Golf", ["2|" + e("eve")]: "Golf" } });
+  let m = w.S.missing();
+  t("a pupil placed on every Saturday isn't chased; one placed in one half still is, and it says which", m.length === 1 && m[0].email === e("eve") && m[0]._partialCover === "Sp1");
+  t("a half-term override excuses them", !W({ pupils: [P("eve")], fd: [], ao: { _term: "Spring", sp2: { ["Eve@Example.test"]: "Golf" } } }).S.missing().length);
+
+  // ── the files ──
+  w = W({ ado: { ["2|" + e("ann")]: "Out of school" } });
+  const L = [P("ann"), P("cat")], sat = w.S.sat(L, [1, 2, 3]);
+  t("by Saturday: what they are really doing, blank where there is nothing", sat[1].slice(5).join("|") === e("ann") + "|Golf|Out of school|Art" && sat[2].slice(5).join("|") === e("cat") + "|||", sat[1].join("|"));
+  t("…headed so that Upload can read it back", /e-?mail/i.test(sat[0][5]) && sat[0].findIndex(x => /e-?mail/i.test(x)) === 5 && sat[0][6] === "Sat 09/01");
+  const ch = w.S.choice([P("ann"), P("bob"), P("cat"), P("dan")]), got = i => [ch[i][10], ch[i][15]];
+  t("choices: which one they got", got(1)[0] === "1st choice" && got(2)[0] === "2nd choice" && got(2)[1] === "Not one of their choices" && got(3)[0] === "No place", JSON.stringify([got(1), got(2), got(3)]));
+  t("…someone who didn't choose is blank, or says so if they are placed", got(4).join("") === "" && W({ ao: { _term: "Spring", sp1: { [e("dan")]: "Golf" } } }).S.choice([P("dan")])[1][10] === "Didn't choose");
+  const at = W({ att: { ["1|Golf|" + e("ann")]: { a: "present", b: "absent" }, ["1|Chess|" + e("ann")]: { a: "late" } } }).S.att([P("ann")], [1, 2]);
+  t("attendance: the marks for the activity they are on, both sessions", at[1].slice(5).join("|") === "present|absent||" && at[0].length === 9, at[1].join("|"));
+  const lt = w.S.letter([{ ne: e("ann"), surname: "S", forename: "F", yearGroup: "Year 10", house: "G", tutor: "T" }], [1], () => "");
+  t("letter: a pupil with no parent contact is counted", lt.noContact === 1 && lt.rows.length === 2 && lt.rows[1].length === lt.rows[0].length);
+  const rs = W({ fd: [Object.assign(F("ann", ["Golf"], ["Art"]), { submittedEmail: "parent@example.test" })] }).S.resp();
+  t("responses: six choice columns, under the address it was sent from", rs[0].length === 9 && rs[1].join("|") === "01/01/2027 10:00:00|parent@example.test|G|Golf|||Art||");
+  t("registers: what runs that day, plus Out of school, never Prep or an activity that isn't on", w.S.regs(2).join() === "Chess,Golf,Out of school" && w.S.regs(1).join() === "Chess,Golf");
+  t("a comma, a quote or a new line in a name can't break a file", w.S.cell('a,"b"') === '"a,""b"""' && w.S.cell("a\nb") === '"a\nb"' && w.S.cell(null) === "" && w.S.cell(0) === "0");
+
+  // ── nothing lost in the move ──
+  const page = a => grab("function " + a + "(el){", "\r\n}", a);
+  const all = page("renderAllocCheck") + page("renderAllocResults") + page("renderAllocPaste");
+  t("every tool from the old page still has a home", ["renderUnmatchedResponses", "renderNameFixes", "renderMoveChoices", "renderResponsesTable", "renderBulkAssign", "renderPerDateImport", "renderSubGroupSplitter"].every(f => all.includes(f + "(el)") && src.split("function " + f + "(el){").length === 2));
+  t("whole-year-group changes start with only the Saturdays to come ticked", page("renderBulkAssign").includes("checked:!_diHasHappened(di)"));
+  t("a register that redraws itself keeps the steps on show", !/renderRegisters\(m\)/.test(src.replace("else renderRegisters(m);}", "")) && has('if(currentTab==="alloc")renderAlloc(m)'));
+  t("every place a button jumps to on Notices exists", [...src.matchAll(/_goNotices\("([^"]+)"\)/g)].length === 5 && [...src.matchAll(/_goNotices\("([^"]+)"\)/g)].every(x => src.split('id:"' + x[1] + '"').length === 2));
+
+  if (!BK) { skip++; console.log("  SKIP  no backup — real-data steps and files"); return; }
+  const B = BK, x = ENG({ acts: B.acts, dates: B.dates, pupils: B.pupils, fd: B.formData, ao: Object.assign({}, B.allocOverrides, { _term: "Spring" }), ado: B.allocDateOverrides, res: B.allocRes, att: B.attendance, today: 20261224 });
+  const ros = B.pupils.filter(q => q.email), dis = B.dates.map((_, i) => i), f = x.S.sat(ros, dis);
+  let bad = 0; ros.forEach((q, i) => dis.forEach(di => { if ((x.on(ne(q.email), di) || "") !== f[i + 1][6 + di]) bad++; }));
+  t("real data: the Saturday file agrees with the timetable for every pupil and Saturday", bad === 0 && f.length === ros.length + 1, bad);
+  const c = x.S.choice(ros), cnt = {}; c.slice(1).forEach(q => { cnt[q[10]] = (cnt[q[10]] || 0) + 1; });
+  t("real data: everyone who chose has a result in the choices file", ros.filter((q, i) => c[i + 1][6] && !c[i + 1][10]).length === 0);
+  console.log("        real data: steps " + JSON.stringify(x.S.notes()) + " · Spring 1 " + JSON.stringify(cnt) + " · still to choose " + x.S.missing().length);
+}
 // ── summary ──────────────────────────────────────────────────────────────────
 (async () => {
   try { await p0Tests(); }
@@ -4936,6 +5004,8 @@ async function v211Tests() {
   catch (e) { fail++; failures.push("v210 → the tests threw: " + e.message); console.log("  FAIL  the v210 tests threw — " + (e.stack || e)); }
   try { await v211Tests(); }
   catch (e) { fail++; failures.push("v211 → the tests threw: " + e.message); console.log("  FAIL  the v211 tests threw — " + (e.stack || e)); }
+  try { v212Tests(); }
+  catch (e) { fail++; failures.push("v212 → the tests threw: " + e.message); console.log("  FAIL  the v212 tests threw — " + (e.stack || e)); }
   try { await v186Tests(); }
   catch (e) { fail++; failures.push("v186 → the tests threw: " + e.message); console.log("  FAIL  the v186 tests threw — " + (e.stack || e)); }
   try { await blockTests(); }

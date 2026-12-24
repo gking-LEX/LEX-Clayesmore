@@ -13,7 +13,7 @@
 // banner on every screen. After a reload into a current copy the list is shown, not lost.
 (function(W){
   'use strict';
-  var V=211;                                    // = CURRENT_VERSION without the "v" (lex-tests checks)
+  var V=212;                                    // = CURRENT_VERSION without the "v" (lex-tests checks)
   var JKEY='lex12-blockedwrites',MAXJ=300;
   var AUDIT=/\/rest\/v1\/(lex_log|lex_signins)(\?|$)/;   // the database records the version, never refuses
   var NOISE=/-(presence|appversion|synctest)/;           // lex_data keys that are nobody's edits
@@ -719,6 +719,27 @@ label.field-label{font-size:11px;font-weight:500;color:var(--text2);display:bloc
   .main:has(.cal-scroll) .mb-16{margin-bottom:8px;}
   .main select{max-width:100%;}
 }
+/* v212: the allocation steps */
+.steps{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;margin-bottom:8px;}
+.step{display:flex;align-items:center;gap:8px;min-height:48px;padding:6px 10px;text-align:left;border:1px solid var(--border2);border-radius:8px;background:var(--surface);color:var(--text);font-family:var(--font);cursor:pointer;}
+.step b{display:flex;align-items:center;justify-content:center;flex:0 0 24px;width:24px;height:24px;border-radius:50%;background:var(--surface2);font-size:13px;}
+.step span{font-size:13px;font-weight:600;line-height:1.25;}
+.step small{display:block;font-size:11px;font-weight:400;color:var(--text2);}
+.step.on{background:var(--accent);border-color:var(--accent);color:#fff;}
+.step.on small{color:#fff;}
+.step.on b{background:#fff;color:var(--accent);}
+.step:focus-visible{outline:3px solid var(--accent);outline-offset:2px;}
+.job{display:flex;align-items:center;gap:12px;padding:10px 0;border-top:1px solid var(--border);}
+.job:first-of-type{border-top:0;}
+.job>div{flex:1;min-width:0;font-size:12px;line-height:1.5;color:var(--text2);}
+.job b{display:block;font-size:13px;color:var(--text);}
+.job .btn{flex:0 0 auto;}
+@media(max-width:600px){
+  .steps{gap:4px;}
+  .step{flex-direction:column;gap:3px;padding:6px 2px;text-align:center;}
+  .step span{font-size:11px;}
+  .step small{font-size:10px;line-height:1.2;}
+}
 .cal-filters{margin-bottom:8px;}
 .cal-filters>summary{cursor:pointer;font-size:12px;font-weight:600;color:var(--accent);padding:6px 0;}
 
@@ -1260,7 +1281,7 @@ function buildExcelFilterPopup(opts){
 //   SYSTEM_YEAR_LABEL = "2026-27"
 //   PLANNING_YEAR_MODE = true  (shows yellow "Planning Year — not yet active" banner)
 //   LS_PREFIX = "lex12-"
-const CURRENT_VERSION = 'v211';
+const CURRENT_VERSION = 'v212';
 const DEBUG=false; // v121: gate verbose logs; console.error/warn stay live
 function dlog(){ if(DEBUG){ try{ console.log.apply(console,arguments); }catch(_){} } }
 // ── Admin allow-list (v109) ───────────────────────────────
@@ -1657,7 +1678,7 @@ function _formTimestampMs(s){
 // (Summer) now, A1/A2 (Autumn) / Sp1/Sp2 (Spring) once dates are relabelled.
 // _formHalves() = the (≤ 2) standard half codes present in the loaded dates, in date
 // order, excluding LEX Week. _formSlot() maps a half to its form slot by position.
-// v189: the term the form responses and the engine are for, chosen on Paste Responses / Run
+// v189: the term the form responses and the engine are for, chosen on Upload / Run
 // Allocation and kept in allocOverrides._term (synced and version-checked with the overrides).
 // Without it LEX always took the first two half-terms in the date list, so Spring could never
 // be allocated: Spring responses would have been run as Autumn 1 and 2. Only a term chosen by
@@ -7756,17 +7777,22 @@ function cmpPupilYgSurnameRaw(a,b){return ygRank(a.yg)-ygRank(b.yg)||(a.surname|
 
 function renderAlloc(el){
   el.appendChild(h("div",{className:"page-header",style:{display:"flex",alignItems:"flex-start",justifyContent:"space-between"}},
-    h("div",null,h("h2",null,"Allocation Engine"),h("p",null,"Parse Google Form responses and allocate pupils to activities — fairness-weighted, with manual overrides")),
+    h("div",null,h("h2",null,"Allocate"),h("p",null,"Work through the five steps in order. You can go back to any of them.")),
     h("div",{style:{display:"flex",gap:"6px",flexWrap:"wrap",justifyContent:"flex-end",flexShrink:0}},
       h("button",{id:"undo-open",className:"btn btn-ghost",style:{display:_undoList.length?"":"none"},onClick:openUndoList},"Undo a change ("+_undoList.length+")"),   // v209
       h("button",{className:"btn btn-primary",onClick:()=>openMovePupil()},"Move a pupil"))   // v207
   ));
 
-  // Sub-tabs for Alloc page (v64: reordered — admin-most-used first)
-  const allocSubTabs=["results","regs","run","report","paste","history"];
-  const allocSubLabels={"results":"📊 Results & Overrides","regs":"📝 Registers","run":"⚡ Run Allocation","report":"🔍 Allocation Report","paste":"📋 Paste Responses","history":"📜 Alloc History"};
+  // v212: the five jobs in the order they are done, then the pages that aren't a step. The ids are
+  // the old ones ("paste", "results"…), so links from other pages still work.
+  const allocSubTabs=["regs","downloads","report","history"];
+  const allocSubLabels={"regs":"📝 Registers","downloads":"⬇ Downloads","report":"🔍 Allocation Report","history":"📜 Alloc History"};
   if(!window._allocSub)window._allocSub="results";
   if(!window._allocScrollY)window._allocScrollY={};
+  const _notes=allocStepNotes();
+  const steps=h("div",{className:"steps"});
+  ALLOC_STEPS.forEach(([id,label],i)=>steps.appendChild(h("button",{"data-step":id,onClick:()=>{window._allocSub=id;rebuildAllocContent();}},
+    h("b",{"aria-hidden":"true"},String(i+1)),h("span",null,label,_notes[id]?h("small",null,_notes[id]):null))));
   const subNav=h("div",{className:"flex mb-16",style:{gap:"4px",flexWrap:"wrap"}});
   const content=h("div",null);
 
@@ -7779,9 +7805,16 @@ function renderAlloc(el){
     content.innerHTML="";
     Array.from(subNav.children).forEach(b=>{
       const id=b.getAttribute("data-sub");
-      b.className="btn "+(window._allocSub===id?"btn-primary":"btn-ghost");
+      b.className="btn btn-sm "+(window._allocSub===id?"btn-primary":"btn-ghost");
+    });
+    Array.from(steps.children).forEach(b=>{
+      const on=b.getAttribute("data-step")===window._allocSub;
+      b.className="step"+(on?" on":"");if(on)b.setAttribute("aria-current","step");else b.removeAttribute("aria-current");
     });
     if(window._allocSub==="paste") renderAllocPaste(content);
+    else if(window._allocSub==="check") renderAllocCheck(content);
+    else if(window._allocSub==="tell") renderAllocTell(content);
+    else if(window._allocSub==="downloads") renderAllocDownloads(content);
     else if(window._allocSub==="history") renderAllocHistory(content);
     else if(window._allocSub==="run") renderAllocRun(content);
     else if(window._allocSub==="report") renderAllocReport(content); // v162
@@ -7808,9 +7841,153 @@ function renderAlloc(el){
   // Notices shortcut
   subNav.appendChild(h("button",{className:"btn btn-ghost",style:{marginLeft:"auto",color:"var(--accent)"},
     onClick:()=>{currentTab="notices";render();}},"📣 Notices & Timetables ↗"));
+  el.appendChild(steps);
   el.appendChild(subNav);
   el.appendChild(content);
   rebuildAllocContent();
+}
+// ── v212: allocation in five steps ──────────────────────────────────────────
+// Paste Responses had grown to eight unrelated tools down one page, and nothing said what came
+// next. Each tool now sits with the step it belongs to.
+const ALLOC_STEPS=[["paste","Upload"],["check","Check"],["run","Run"],["results","Adjust"],["tell","Tell pupils"]];
+function _goAlloc(sub,resultsSub){currentTab="alloc";window._allocSub=sub;if(resultsSub)window._resultsSub=resultsSub;
+  if(window._allocScrollY)window._allocScrollY[sub]=0;render();window.scrollTo(0,0);}
+function _goNotices(id){currentTab="notices";render();
+  requestAnimationFrame(()=>requestAnimationFrame(()=>{const s=document.getElementById(id);if(s)s.scrollIntoView({block:"start"});}));}
+// Choices that are not the name of an activity. v115: one that is, once a charge is taken off the end, is fine.
+function unknownChoiceNames(){
+  const names=new Set(acts.map(a=>a.n)),out=new Set();
+  (formData||[]).forEach(f=>["s1c1","s1c2","s1c3","s2c1","s2c2","s2c3"].forEach(k=>{const v=String(f[k]||"").trim();
+    if(v&&!names.has(v)&&!names.has(_stripChargeSuffix(v)))out.add(v);}));
+  return [...out].sort();
+}
+// Pupils who chose for a half-term and have nothing in it, by any route.
+function pupilsWithoutPlace(){
+  const eng=buildEngMap(),out=new Set();
+  _formHalves().forEach(hf=>(formData||[]).forEach(f=>{const ne=normEmail(f.email);
+    if(!ne||!findPupilByEmail(ne)||!_choicesFor(f,hf).some(Boolean))return;
+    if(!getPupilHalfInfo(ne,hf,eng).effActs.size)out.add(ne);}));
+  return [...out];
+}
+// The line under each step's name.
+function allocStepNotes(){
+  const n=(formData||[]).length;if(!n)return {paste:"Nothing yet"};
+  const fix=unresolvedResponses().length+unknownChoiceNames().length;
+  const hs=_formHalves(),ran=(allocRes||[]).some(r=>r&&hs.includes(r.half)&&r.alloc),out=ran?pupilsWithoutPlace().length:0;
+  return {paste:n+" response"+(n===1?"":"s"),check:fix?fix+" to fix":"All clear",run:!ran?"Not run yet":out?out+" without a place":"Everyone placed"};
+}
+function _jobRow(title,text,label,go,primary){
+  return h("div",{className:"job"},h("div",null,h("b",null,title),text),
+    label?h("button",{className:"btn btn-sm "+(primary?"btn-primary":"btn-ghost"),"aria-label":label+": "+title,onClick:go},label):null);
+}
+// Step 2: what needs putting right before places are given out.
+function renderAllocCheck(el){
+  const n=(formData||[]).length;
+  if(!n){el.appendChild(h("div",{className:"card card-pad"},_jobRow("Nothing to check yet","Upload the form responses first.","Go to Upload",()=>_goAlloc("paste"),true)));return;}
+  const un=unresolvedResponses().length,bad=unknownChoiceNames(),miss=pupilsMissingChoices();
+  const card=h("div",{className:"card card-pad mb-16"});
+  card.appendChild(_jobRow(un?un+" response"+(un===1?" doesn't":"s don't")+" match a pupil":"✓ Every response matches a pupil",
+    un?"They won't be given a place until you link them, in the red box below.":n+" response"+(n===1?"":"s")+" loaded."));
+  card.appendChild(_jobRow(bad.length?bad.length+" choice"+(bad.length===1?" isn't":"s aren't")+" the name of an activity":"✓ Every choice is an activity in LEX",
+    bad.length?bad.slice(0,6).join(", ")+(bad.length>6?" and "+(bad.length-6)+" more":"")+". Put them right under Fix Activity Names below.":"No names to put right."));
+  card.appendChild(_jobRow(miss.length?miss.length+" pupil"+(miss.length===1?" hasn't":"s haven't")+" chosen and still need"+(miss.length===1?"s":"")+" an activity":"✓ Nobody is left to choose",
+    miss.length?ygSort([...new Set(miss.map(p=>p.yg||"Unknown"))]).map(y=>"Y"+displayYg(y).replace(/^Y(ear )?/i,"")+": "+miss.filter(p=>(p.yg||"Unknown")===y).length).join(" · ")+". They can be added later: running again doesn't move anyone who has a place.":"",
+    miss.length?"Reminder emails":null,()=>_goNotices("nt-missing")));
+  card.appendChild(_jobRow("Next: give out the places",un||bad.length?"You can run it now, but anything above that isn't fixed is left out.":"Nothing is stopping you.","Go to Run",()=>_goAlloc("run"),!un&&!bad.length));
+  el.appendChild(card);
+  renderUnmatchedResponses(el);
+  renderNameFixes(el);
+  renderMoveChoices(el);
+  renderResponsesTable(el);
+}
+// Step 5: everything that goes out, in the order it is usually done.
+function renderAllocTell(el){
+  const card=h("div",{className:"card card-pad mb-16"});
+  const out=pupilsWithoutPlace().length;
+  card.appendChild(_jobRow("See what a pupil sees","Places show on the pupil page as soon as they are saved here. There is nothing to publish.","Open pupil view",()=>window.open("?view=timetable","_blank")));
+  card.appendChild(_jobRow("Pupils with no activity on a Saturday",out?out+" of those who chose have no place yet.":"Everyone who chose has a place. This lists any Saturday with a gap, for every pupil.","See the list",()=>_goNotices("nt-gaps")));
+  card.appendChild(_jobRow("Friday email","The activity list for one Saturday, with venues, staff and notes, ready to paste.","Write it",()=>_goNotices("nt-friday")));
+  card.appendChild(_jobRow("Pupil timetables","Each pupil's Saturdays, by tutor or year group.","Go to timetables",()=>_goNotices("nt-timetables")));
+  card.appendChild(_jobRow("Tell people about changes","Who has moved since you last told them.","Go to changes",()=>_goNotices("nt-changes")));
+  card.appendChild(_jobRow("Letter to parents","A spreadsheet for a mail merge: one row per pupil, with parents' names and emails.","Go to Downloads",()=>_goAlloc("downloads")));
+  el.appendChild(card);
+}
+// ── v212: every download in one place ───────────────────────────────────────
+// They were spread over seven screens, half of them "Copy" buttons that made no file.
+function csvCell(v){const t=String(v==null?"":v);return /[",\r\n]/.test(t)?'"'+t.replace(/"/g,'""')+'"':t;}
+function downloadCsv(name,rows,done){
+  const csv=rows.map(r=>r.map(csvCell).join(",")).join("\r\n");
+  try{
+    const url=URL.createObjectURL(new Blob(["\uFEFF"+csv],{type:"text/csv;charset=utf-8;"}));   // BOM so Excel reads accents
+    const a=h("a",{href:url,download:name});document.body.appendChild(a);a.click();
+    setTimeout(()=>{URL.revokeObjectURL(url);a.remove();},0);
+    logAction("EXPORT",name);toast(done||(rows.length-1)+" rows downloaded");
+  }catch(_){navigator.clipboard.writeText(csv).then(()=>toast("Download blocked — copied to the clipboard instead"));}
+}
+// One row per pupil, one column per Saturday. The headings and the email column are the ones the
+// Upload step reads, so the file can be changed in a spreadsheet and sent back.
+function saturdayRows(list,dis){
+  const c=buildAllocCache(list.map(p=>normEmail(p.email)),dis);
+  return [["Surname","Forename","Year","House","Tutor","Email",...dis.map(di=>dates[di].label)]].concat(list.map(p=>
+    [p.surname||"",p.pref||p.forename||"",displayYg(p.yg||""),p.house||"",p.tutor||"",p.email,...dis.map(di=>c.get(normEmail(p.email)+"|"+di)||"")]));
+}
+// Choices beside what each pupil got. "Got" is there to filter on: No place, Not one of their choices…
+function choiceRows(list){
+  const hs=_formHalves(),eng=buildEngMap(),fd=new Map((formData||[]).map(f=>[normEmail(f.email),f]));
+  return [["Surname","Forename","Year","House","Tutor","Email",...hs.flatMap(hf=>["1st","2nd","3rd","Place","Got"].map(x=>halfLabel(hf)+" "+x))]].concat(list.map(p=>{
+    const ne=normEmail(p.email),f=fd.get(ne);
+    return [p.surname||"",p.pref||p.forename||"",displayYg(p.yg||""),p.house||"",p.tutor||"",p.email,...hs.flatMap(hf=>{
+      const ch=_choicesFor(f,hf),info=getPupilHalfInfo(ne,hf,eng),on=[...info.effActs.keys()],any=ch.some(Boolean);
+      const lv=ch.findIndex(c=>c&&on.includes(_resolveChoice(c)));
+      return [ch[0]||"",ch[1]||"",ch[2]||"",formatPupilHalfDisplay(info).text.replace(/^\u2014$/,""),
+        !any?(on.length?"Didn't choose":""):!on.length?"No place":lv<0?"Not one of their choices":["1st choice","2nd choice","3rd choice"][lv]];
+    })];
+  }));
+}
+function attendanceRows(list,dis,cache){
+  const c=cache||buildAllocCache(list.map(p=>normEmail(p.email)),dis),nm=di=>dates[di].label.replace("Sat ","");
+  const mark=(ne,di,s)=>{const an=c.get(ne+"|"+di);return an?getAtt(di+"|"+an+"|"+ne)[s]||"":"";};
+  return [["Surname","Forename","Year","House","Tutor",...dis.flatMap(di=>[nm(di)+"\u00a0P1",nm(di)+"\u00a0P4"])]].concat(list.map(p=>{const ne=normEmail(p.email);
+    return [p.surname||"",p.pref||p.forename||"",displayYg(p.yg||""),p.house||"",p.tutor||"",...dis.flatMap(di=>[mark(ne,di,"a"),mark(ne,di,"b")])];}));
+}
+// The columns the Upload step expects, so this can go straight back in.
+function responseRows(){
+  const hs=_formHalves(),slots=["s1","s2"].slice(0,Math.max(1,hs.length));
+  return [["Timestamp","Email","House",...slots.flatMap((s,i)=>["1st","2nd","3rd"].map(x=>(hs[i]?halfLabel(hs[i])+" ":"")+x))]].concat((formData||[]).map(f=>
+    [f.timestamp||"",f.submittedEmail||f.email||"",f.house||"",...slots.flatMap(s=>[1,2,3].map(i=>f[s+"c"+i]||""))]));
+}
+let _dlPick={term:null,yg:"",di:null};
+function renderAllocDownloads(el){
+  const terms=_termsPresent(),dk=_dlPick;
+  if(!dk.term||(dk.term!=="__ALL__"&&!terms.includes(dk.term)))dk.term=_currentTermGuess();
+  if(dk.di==null||!dates[dk.di])dk.di=nextLexDi()||0;
+  const sel=(label,opts,val,set)=>{const s=h("select",{"aria-label":label,style:{fontSize:"12px"},onChange:e=>set(e.target.value)});
+    opts.forEach(([v,l])=>s.appendChild(h("option",{value:String(v),selected:String(v)===String(val)},l)));
+    return h("label",{style:{display:"flex",gap:"6px",alignItems:"center",fontSize:"12px",margin:0}},label,s);};
+  const bar=h("div",{className:"card card-pad mb-16"},h("div",{className:"flex",style:{gap:"12px"}},
+    sel("Term",terms.map(t=>[t,t]).concat([["__ALL__","Whole year"]]),dk.term,v=>{dk.term=v;}),
+    sel("Year group",[["","Everyone"]].concat(ygSort([...new Set(pupils.map(p=>p.yg).filter(Boolean))]).map(y=>[y,"Year "+displayYg(y).replace(/^Y(ear )?/i,"")])),dk.yg,v=>{dk.yg=v;})));
+  el.appendChild(bar);
+  const list=()=>pupils.filter(p=>p.email&&(!dk.yg||p.yg===dk.yg)).sort(cmpPupilYgSurname);
+  const dis=()=>_visibleDateIndices(dk.term);
+  const name=(what,noTerm)=>["LEX",what,dk.yg?displayYg(dk.yg):"",noTerm?"":dk.term==="__ALL__"?"WholeYear":dk.term].filter(Boolean).join("_").replace(/[^A-Za-z0-9_-]+/g,"")+".csv";
+  const need=f=>()=>{if(!list().length){toast("No pupils in that year group","err");return;}f();};
+  const card=h("div",{className:"card card-pad mb-16"});
+  card.appendChild(_jobRow("Who is doing what, by Saturday","One row per pupil, one column per Saturday.","⬇ Download",need(()=>downloadCsv(name("Allocations"),saturdayRows(list(),dis())))));
+  card.appendChild(_jobRow("Choices and places, by half-term","What each pupil chose and what they got. Filter the Got column to find who missed their first choice. For "+(_formHalves().map(halfLabel).join(" and ")||"the term being allocated")+".","⬇ Download",need(()=>downloadCsv(name("Choices",true),choiceRows(list())))));
+  card.appendChild(_jobRow("Letter to parents","For a mail merge: each pupil's Saturdays with parents' names and emails.","⬇ Download",need(()=>{
+    const L=list(),D=dis(),c=buildAllocCache(L.map(p=>normEmail(p.email)),D);
+    const r=letterRows(L.map(p=>({ne:normEmail(p.email),surname:p.surname||"",forename:p.pref||p.forename||"",yearGroup:p.yg||"",house:p.house||"",tutor:p.tutor||""})),D,(ne,di)=>c.get(ne+"|"+di));
+    downloadCsv(name("parent_letter"),r.rows,L.length+" pupils downloaded"+(r.noContact?" — "+r.noContact+" with no parent contact":""));})));
+  card.appendChild(_jobRow("Pupils who haven't chosen","With parents' emails, for a reminder. For the term being allocated.","⬇ Download",()=>missingChoicesCsv(pupilsMissingChoices().filter(p=>!dk.yg||p.yg===dk.yg),dk.yg?displayYg(dk.yg):"All")));
+  card.appendChild(_jobRow("Attendance","Each pupil's marks for both sessions, one row per pupil.","⬇ Download",need(()=>downloadCsv(name("Attendance"),attendanceRows(list(),dis())))));
+  card.appendChild(_jobRow("The form responses as they are now","Everyone's choices with your corrections, in the layout Upload reads.","⬇ Download",()=>{if(!(formData||[]).length){toast("No responses loaded","err");return;}downloadCsv("LEX_Form_responses.csv",responseRows());}));
+  el.appendChild(card);
+  const rc=h("div",{className:"card card-pad mb-16"});
+  rc.appendChild(h("div",{style:{marginBottom:"4px"}},sel("Saturday",sortedDateIndices().map(di=>[di,dates[di].label]),dk.di,v=>{dk.di=+v;})));
+  rc.appendChild(_jobRow("Registers for that Saturday","Every activity with its pupils, staff, venue and any marks. All year groups.","⬇ Download",()=>{const an=registerActNames(dk.di);
+    if(!an.length){toast("No activities on that Saturday","err");return;}downloadRegisters(dk.di,an);}));
+  el.appendChild(rc);
 }
 
 function renderAllocPaste(el){
@@ -7902,7 +8079,10 @@ function renderAllocPaste(el){
   }},"Clear All Responses")
   ));
   el.appendChild(pasteCard);
+  renderPerDateImport(el);
+}
 
+function renderMoveChoices(el){
   // ── Move choices between half-terms (v151) ────────────────────────────────
   // Which half a year group chooses for is not a property of the system, it is a
   // property of that year group. Until the form slot can be mapped per year group,
@@ -7915,10 +8095,10 @@ function renderAllocPaste(el){
       "first half-term is prescribed and who were choosing for the second. The choices are moved and "+
       "the half they came from is emptied, so they stop being allocated there."));
     const hA=_formHalves()[0],hB=_formHalves()[1];
-    const mvYg=h("select",{style:{fontSize:"11px"}});
+    const mvYg=h("select",{"aria-label":"Year group",style:{fontSize:"11px"}});
     const ygList=[...new Set(pupils.map(p=>p.yg).filter(Boolean))].sort((a,b)=>ygRank(a)-ygRank(b));
     ygList.forEach(y=>mvYg.appendChild(h("option",{value:y},displayYg(y))));
-    const mvDir=h("select",{style:{fontSize:"11px"}});
+    const mvDir=h("select",{"aria-label":"Move choices",style:{fontSize:"11px"}});
     mvDir.appendChild(h("option",{value:"s1s2"},halfLabel(hA)+" \u2192 "+halfLabel(hB)));
     mvDir.appendChild(h("option",{value:"s2s1"},halfLabel(hB)+" \u2192 "+halfLabel(hA)));
     const mvOut=h("div",{style:{fontSize:"11px",marginTop:"8px",lineHeight:1.6}});
@@ -7971,7 +8151,10 @@ function renderAllocPaste(el){
     _mvPreview();
   }
 
-  // v137: unmatched responses — imported, visible, and linkable one at a time.
+}
+
+// v137: unmatched responses — imported, visible, and linkable one at a time.
+function renderUnmatchedResponses(el){
   if(formData.length>0){
     const _un=unresolvedResponses();
     if(_un.length){
@@ -8051,7 +8234,10 @@ function renderAllocPaste(el){
       ut.appendChild(utb);uc.appendChild(h("div",{style:{overflow:"auto"}},ut));
       el.appendChild(uc);
     }
-    el.appendChild(h("div",{className:"alert alert-success mb-12"},formData.length+" responses loaded. Go to Run Allocation to execute."));
+  }
+}
+function renderResponsesTable(el){
+  if(formData.length>0){
     const prev=h("div",{className:"card mb-16"});
     prev.appendChild(h("div",{className:"card-header"},h("span",{className:"card-title"},"Form Responses ("+formData.length+" rows)")));
 
@@ -8144,8 +8330,9 @@ function renderAllocPaste(el){
     el.appendChild(prev);
   }
 
-  // ── Bulk Year-Group Assignment ──────────────────────────────────────────
-  el.appendChild(h("hr",{className:"section-divider"}));
+}
+// ── Bulk Year-Group Assignment ──────────────────────────────────────────
+function renderBulkAssign(el){
   const bulkCard=h("div",{className:"card card-pad mb-16"});
   bulkCard.appendChild(h("div",{style:{fontWeight:700,fontSize:"13px",marginBottom:"4px"}},"⚡ Bulk Year-Group Assignment"));
   bulkCard.appendChild(h("p",{style:{fontSize:"11px",color:"var(--text3)",marginBottom:"10px"}},"Assign every pupil in a year group to a single activity for selected dates. Writes per-date overrides directly."));
@@ -8167,7 +8354,7 @@ function renderAllocPaste(el){
   const bulkDatesDiv=h("div",{style:{display:"flex",flexWrap:"wrap",gap:"6px",marginTop:"8px",marginBottom:"6px"}});
   const dateChecks=[];
   sortedDateIndices().forEach(di=>{ const d=dates[di];
-    const cb=h("input",{type:"checkbox",id:"bulk-d-"+di,checked:true,style:{marginRight:"3px"}});
+    const cb=h("input",{type:"checkbox",id:"bulk-d-"+di,checked:!_diHasHappened(di),style:{marginRight:"3px"}});
     dateChecks.push({di,cb,half:d.half});
     const lbl=h("label",{htmlFor:"bulk-d-"+di,style:{fontSize:"11px",display:"flex",alignItems:"center",gap:"2px",padding:"3px 8px",border:"1px solid var(--border)",borderRadius:"var(--radius)",cursor:"pointer",background:"var(--surface2)"}},cb,d.label.replace("Sat ","")+" ",h("span",{className:"badge "+halfBadge(d.half),style:{fontSize:"9px"}},d.half));
     bulkDatesDiv.appendChild(lbl);
@@ -8245,8 +8432,9 @@ function renderAllocPaste(el){
   bulkCard.appendChild(bulkBtn);bulkCard.appendChild(bulkPreview);
   el.appendChild(bulkCard);
 
-  // ── Per-Date Allocation Import (v144) ──────────────────────────────────────
-  el.appendChild(h("hr",{className:"section-divider"}));
+}
+// ── Per-Date Allocation Import (v144) ──────────────────────────────────────
+function renderPerDateImport(el){
   const pdiCard=h("div",{className:"card card-pad mb-16"});
   pdiCard.appendChild(h("div",{style:{fontWeight:700,fontSize:"13px",marginBottom:"4px"}},"\uD83D\uDCC5 Import Per-Date Allocations"));
   pdiCard.appendChild(h("p",{style:{fontSize:"11px",color:"var(--text3)",marginBottom:"8px",lineHeight:1.5}},
@@ -8380,16 +8568,14 @@ function renderAllocPaste(el){
   pdiCard.appendChild(pdiHost);
   el.appendChild(pdiCard);
 
-  // ── Form Data Name Patcher ─────────────────────────────────────────────────
-  el.appendChild(h("hr",{className:"section-divider"}));
+}
+// ── Form Data Name Patcher ─────────────────────────────────────────────────
+function renderNameFixes(el){
   const patchCard=h("div",{className:"card card-pad mb-16"});
   patchCard.appendChild(h("div",{style:{fontWeight:700,fontSize:"13px",marginBottom:"4px"}},"🔧 Fix Activity Names in Form Data"));
   patchCard.appendChild(h("p",{style:{fontSize:"11px",color:"var(--text3)",marginBottom:"8px"}},"If pupils typed an activity name slightly differently (e.g. \"Pilates and Embroidery\" vs \"Pilates & Embroidery\"), use this to correct the choices before running allocation. Searches all choice columns (1st, 2nd, 3rd) in both halves."));
   // Auto-detect mismatches
-  const allChoiceValues=[];
-  formData.forEach(f=>{["s1c1","s1c2","s1c3","s2c1","s2c2","s2c3"].forEach(k=>{if(f[k]&&f[k].trim())allChoiceValues.push(f[k].trim());});});
-  const actNames=new Set(acts.map(a=>a.n));
-  const unmatched=[...new Set(allChoiceValues.filter(v=>!actNames.has(v)&&!actNames.has(_stripChargeSuffix(v))))].sort(); // v115: a charge-suffixed name that matches once stripped is not "unrecognised"
+  const unmatched=unknownChoiceNames();   // v212: the same list the Check step counts
   const fromInp=h("input",{placeholder:"Search text (e.g. \"Pilates and Embroidery\")",style:{width:"260px"}});
   if(unmatched.length>0){
     const detect=h("div",{className:"alert alert-warn mb-8",style:{fontSize:"11px",lineHeight:1.9}});
@@ -8398,7 +8584,7 @@ function renderAllocPaste(el){
       onClick:()=>{fromInp.value=v;fromInp.focus();}},v)));
     patchCard.appendChild(detect);
   }
-  const toSel=h("select",{style:{width:"220px"}});
+  const toSel=h("select",{"aria-label":"Replace with",style:{width:"220px"}});
   toSel.appendChild(h("option",{value:""},"Replace with…"));
   [...acts].sort((a,b)=>a.n.localeCompare(b.n)).forEach(a=>toSel.appendChild(h("option",{value:a.n},a.n)));
   const patchBtn=h("button",{className:"btn btn-primary btn-sm",onClick:()=>{
@@ -8431,8 +8617,9 @@ function renderAllocPaste(el){
     }}
   el.appendChild(patchCard);
 
-  // ── Bake-Off Sub-Group Splitter ────────────────────────────────────────────
-  el.appendChild(h("hr",{className:"section-divider"}));
+}
+// ── Bake-Off Sub-Group Splitter ────────────────────────────────────────────
+function renderSubGroupSplitter(el){
   const boCard=h("div",{className:"card card-pad mb-16"});
   boCard.appendChild(h("div",{style:{fontWeight:700,fontSize:"13px",marginBottom:"4px"}},"🎂 Activity Sub-Group Splitter"));
   boCard.appendChild(h("p",{style:{fontSize:"11px",color:"var(--text3)",marginBottom:"10px"}},"Split allocated pupils into named sub-groups by house. Generates separate lists for S1 and S2 — allocation may differ between halves. Planning/printing only — allocation data is not changed."));
@@ -8662,7 +8849,7 @@ function renderAllocRun(el){
   el.appendChild(h("div",{className:"alert alert-info mb-12",style:{fontSize:"11px"}},
     h("strong",null,"⚠️ Important — Specific Dates: "),
     "The engine allocates by half-term (S1/S2), not by individual Saturday. If an activity only runs on some dates within a half-term (e.g. not on 9 May), pupils will still show as allocated to it for the full half. ",
-    "Use ",h("strong",null,"Bulk Year-Group Assignment")," (Paste tab) to set per-date overrides for affected pupils, then check ",h("strong",null,"Results by Date")," to confirm. Allocated half-term assignments appear in the main Results & Overrides table; per-date overrides appear only in Results by Date."
+    "Use ",h("strong",null,"Bulk Year-Group Assignment")," (step 4, Whole Year Group) to set per-date overrides for affected pupils, then check ",h("strong",null,"Results by Date")," to confirm. Allocated half-term assignments appear in the main Results & Overrides table; per-date overrides appear only in Results by Date."
   ));
 
   // Controls
@@ -8671,7 +8858,7 @@ function renderAllocRun(el){
   const _fhR=_formHalves(),_openH=_fhR.filter(hv=>!_halfStarted(hv));
   const _hasPlaces=(allocRes||[]).some(r=>r&&_fhR.includes(r.half)&&r.alloc&&!r.isOverride&&r.st!=="CENTRAL");
   if(formData.length>0)controls.appendChild(h("span",{className:"badge badge-green"},formData.length+" responses loaded"));
-  else controls.appendChild(h("span",{className:"badge badge-red"},"No responses — paste data first"));
+  else controls.appendChild(h("span",{className:"badge badge-red"},"No responses — upload them first"));
   controls.appendChild(h("button",{className:"btn btn-success",style:{padding:"10px 24px",fontSize:"14px"},onClick:async()=>{if(!(await runAllocationChecked(false)))return; // v175
     toast("Allocation run ✓ "+_allocRunSummary());   // v206
     // Re-render just the alloc content area
@@ -8905,8 +9092,8 @@ function _pdiMatchDate(header){
 
 function renderAllocResults(el){
   if(!window._resultsSub)window._resultsSub="results";
-  const subNav=h("div",{className:"flex mb-12",style:{gap:"4px"}});
-  [["results","📊 Results & Overrides"],["bydate","📅 Results by Date"],["waiting","⏳ Waiting Lists"]].forEach(([id,label])=>{
+  const subNav=h("div",{className:"flex mb-12",style:{gap:"4px",flexWrap:"wrap"}});
+  [["results","📊 Results & Overrides"],["bydate","📅 Results by Date"],["waiting","⏳ Waiting Lists"],["bulk","👥 Whole Year Group"],["groups","🎂 Sub-groups"]].forEach(([id,label])=>{
     subNav.appendChild(h("button",{className:"btn "+(window._resultsSub===id?"btn-primary":"btn-ghost"),onClick:()=>{window._resultsSub=id;
       const main=document.querySelector(".main");if(main){main.innerHTML="";renderAlloc(main);}
     }},label));
@@ -8914,6 +9101,8 @@ function renderAllocResults(el){
   el.appendChild(subNav);
   if(window._resultsSub==="waiting"){renderWaitingLists(el);return;}
   if(window._resultsSub==="bydate"){renderResultsByDate(el);return;}
+  if(window._resultsSub==="bulk"){renderBulkAssign(el);return;}   // v212: these two were on Paste Responses
+  if(window._resultsSub==="groups"){renderSubGroupSplitter(el);return;}
 
   const allEmails=new Set([...pupils.map(p=>normEmail(p.email)),...(allocRes||[]).map(r=>normEmail(r.email)),...formData.map(f=>normEmail(f.email))].filter(Boolean));
   // Include anyone who only exists as a per-date or half-term override target
@@ -9278,6 +9467,25 @@ function renderAllocResults(el){
   ));
 }
 
+function letterRows(people,dis,placeOf){
+  let noContact=0;
+  const rows=[["Surname","Forename","Preferred Name","Year","House","Tutor","Pupil Email",
+    "Parent 1 Name","Parent 1 Email","Parent 2 Name","Parent 2 Email",
+    ...dis.map(di=>((dates[di]&&dates[di].label)||("Date "+(di+1))).replace("Sat ",""))]];
+  people.forEach(r=>{
+    const p2=findPupilByEmail(r.ne)||{};
+    // v136 stores the full contact list; fall back to the legacy two slots for any
+    // pupil whose record predates that import.
+    const cts=Array.isArray(p2.contacts)&&p2.contacts.length?p2.contacts
+      :[{name:p2.p1Name,email:p2.p1Email},{name:p2.p2Name,email:p2.p2Email}];
+    const c1=cts[0]||{},c2=cts[1]||{};
+    if(!c1.email&&!c2.email)noContact++;
+    rows.push([r.surname,r.forename,p2.pref||"",displayYg(r.yearGroup),r.house,r.tutor,p2.email||r.ne,
+      c1.name||"",c1.email||"",c2.name||"",c2.email||"",
+      ...dis.map(di=>{const n=placeOf(r.ne,di)||"";const bt=n?blockPupilSetsText(findActByName_exact(n),r.ne,di):"";return bt?n+" ("+bt+")":n;})]);   // v172
+  });
+  return {rows,noContact};
+}
 function renderResultsByDate(el){
   if(!allocRes||!allocRes.length){el.appendChild(h("div",{className:"alert alert-info"},"Run allocation first."));return;}
   el.appendChild(h("div",{className:"card card-pad mb-12",style:{fontSize:"11px",color:"var(--text3)"}},"Shows each pupil's assigned activity per Saturday. Per-date overrides (purple) take priority over half-term allocation. Bulk Year-Group assignments appear here as per-date overrides."));
@@ -9394,40 +9602,10 @@ function renderResultsByDate(el){
   // currently applied, so what you export is what you can see.
   srchRow.appendChild(h("button",{className:"btn btn-ghost btn-sm",onClick:()=>{
     if(!rows.length){toast("Nothing to export — widen the filters","err");return;}
-    const dateHdrs=_bdDis.map(di=>{
-      const dt=dates[di];
-      return ((dt&&dt.label)||("Date "+(di+1))).replace("Sat ","");
-    });
-    const hdr=["Surname","Forename","Preferred Name","Year","House","Tutor","Pupil Email",
-      "Parent 1 Name","Parent 1 Email","Parent 2 Name","Parent 2 Email",...dateHdrs];
-    const esc=v=>{const s2=String(v==null?"":v);return /[",\n]/.test(s2)?'"'+s2.replace(/"/g,'""')+'"':s2;};
-    const out=[hdr.map(esc).join(",")];
-    let noContact=0;
-    rows.forEach(r=>{
-      const p2=findPupilByEmail(r.ne)||{};
-      // v136 stores the full contact list; fall back to the legacy two slots for any
-      // pupil whose record predates that import.
-      const cts=Array.isArray(p2.contacts)&&p2.contacts.length?p2.contacts
-        :[{name:p2.p1Name,email:p2.p1Email},{name:p2.p2Name,email:p2.p2Email}];
-      const c1=cts[0]||{},c2=cts[1]||{};
-      if(!c1.email&&!c2.email)noContact++;
-      const cells=_bdDis.map(di=>{const n=cachedAlloc(r.ne,di)||"";const bt=n?blockPupilSetsText(findActByName_exact(n),r.ne,di):""; // v172
-        return bt?n+" ("+bt+")":n;});
-      out.push([r.surname,r.forename,p2.pref||"",displayYg(r.yearGroup),r.house,r.tutor,p2.email||r.ne,
-        c1.name||"",c1.email||"",c2.name||"",c2.email||"",...cells].map(esc).join(","));
-    });
-    const csv=out.join("\r\n");
+    const {rows:out,noContact}=letterRows(rows,_bdDis,cachedAlloc);   // v212: shared with Downloads
     const yg=_bdYgCur==="__ALL__"?"All":displayYg(_bdYgCur);
     const fname="LEX_"+yg+"_"+(_bdTermCur==="__ALL__"?"WholeYear":_bdTermCur)+"_parent_letter.csv";
-    try{
-      const blob=new Blob(["\uFEFF"+csv],{type:"text/csv;charset=utf-8;"}); // BOM so Excel reads accents
-      const a=h("a",{href:URL.createObjectURL(blob),download:fname});
-      document.body.appendChild(a);a.click();
-      setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},0);
-      toast(rows.length+" pupils exported"+(noContact?" — "+noContact+" with no parent contact":""));
-    }catch(_){
-      navigator.clipboard.writeText(csv).then(()=>toast("Download blocked — copied to clipboard instead"));
-    }
+    downloadCsv(fname,out,rows.length+" pupils exported"+(noContact?" — "+noContact+" with no parent contact":""));
   }},"\uD83D\uDCE7 Export for letter"));
   srchRow.appendChild(h("span",{style:{fontSize:"11px",color:"var(--text3)"}},rows.length+"/"+allRows.length));
   el.appendChild(srchRow);
@@ -10371,7 +10549,7 @@ function renderAllocReport(el){
     const sc=allocPrescribedChoiceScan(hv,formData);
     sc.wrongYg.forEach(w=>item("red",displayYg(w.yg)?("Year "+displayYg(w.yg)):w.yg,
       small(w.n+" of "+w.withCh+" have choices for "+halfLabel(hv)+", but every "+halfLabel(hv)+" date is prescribed for them. "+
-        "They were probably choosing for another half-term. Use Paste Responses \u2192 Move choices between half-terms, then re-run.")));
+        "They were probably choosing for another half-term. Use Allocate \u2192 Check \u2192 Move choices between half-terms, then re-run.")));
     // Individuals (not a whole year group) show up under hidden places below.
   });
   // 2. Hidden places
@@ -10723,14 +10901,14 @@ function _allocRunSummary(one){   // one: after changing one pupil, so "nobody e
 // keep: "all" = every place is kept; "started" = only in half-terms that have started; left out =
 // none (a first run's behaviour; the app always passes one). dry: work it out, change nothing.
 function runAllocEngineV12(keep,dry){
-  const log=[];if(!formData.length){if(dry)return null;allocLog=["ERROR: No form data loaded. Go to Paste Responses first."];return;}
+  const log=[];if(!formData.length){if(dry)return null;allocLog=["ERROR: No form data loaded. Go to step 1, Upload, first."];return;}
   if(!dry&&!_preRunBackup()){allocLog=["NOT RUN: the pre-run backup could not be saved."];return;} // v175: before anything changes
   // v137: resolve any outstanding personal-address responses first, so a run never
-  // silently drops a pupil just because they were not on the Paste Responses screen.
+  // silently drops a pupil just because they were not on the Check screen.
   if(!dry)try{
     const _lk=autoLinkFormEmails();
     if(_lk.linked)log.push("Linked "+_lk.linked+" response(s) to pupils via a parent contact address");
-    if(_lk.pending)log.push("WARNING: "+_lk.pending+" response(s) are not attached to any pupil and were NOT allocated — see Paste Responses > Unmatched responses");
+    if(_lk.pending)log.push("WARNING: "+_lk.pending+" response(s) are not attached to any pupil and were NOT allocated — see step 2, Check");
   }catch(_){}
   const allRes=[];
   const _wlWas=waitingList;waitingList={};
@@ -10845,7 +11023,7 @@ function runAllocEngineV12(keep,dry){
     _pscan.wrongYg.forEach(w=>{
       log.push("WARNING: "+w.n+" of "+w.withCh+" "+w.yg+" pupils have choices for "+halfLbl+", but every "+halfLbl+
         " date is already prescribed for them. Their choices were NOT allocated here. If they were choosing for "+
-        "another half-term, use Paste Responses \u2192 Move choices between half-terms, then re-run.");
+        "another half-term, use Check \u2192 Move choices between half-terms, then re-run.");
     });
     const _wrongHalf=new Set();_pscan.wrongYg.forEach(w=>w.emails.forEach(e=>_wrongHalf.add(e)));
     let _hiddenIndiv=0;
@@ -11784,7 +11962,7 @@ function renderFormGuide(el){
   [
     "Add a note at the top of each section: 'Please choose a different activity from your previous choices — duplicate choices will result in a worse allocation outcome.'",
     "On each 2nd/3rd choice question → click ⋮ → Response validation → Regular expression → Does not match → enter the name of any one activity you want to block (limited use for large lists).",
-    "Most reliable: after responses come in, use the 🔧 Fix Activity Names tool (Allocate → Paste Responses) to spot and fix any duplicates before running allocation.",
+    "Most reliable: after responses come in, use the 🔧 Fix Activity Names tool (Allocate → Check) to spot and fix any duplicates before running allocation.",
     "The engine handles duplicates gracefully — a pupil who puts Golf/Golf/Golf is treated as wanting only Golf; if full they show as unmatched rather than crashing."
   ].forEach(s=>ucOl.appendChild(h("li",null,s)));
   ucCard.appendChild(ucOl);
@@ -11796,7 +11974,7 @@ function renderFormGuide(el){
   const boGrid=h("div",{style:{display:"grid",gridTemplateColumns:"1fr 1fr",gap:"12px",marginTop:"4px"}});
   const boA=h("div",{className:"card card-pad",style:{background:"var(--surface)"}});
   boA.appendChild(h("div",{style:{fontWeight:600,fontSize:"12px",marginBottom:"4px",color:"var(--green)"}},"Option A — Sub-Group Splitter (recommended, no data change)"));
-  boA.appendChild(h("p",{style:{fontSize:"11px",color:"var(--text2)",lineHeight:"1.7"}},"Keep 'Bake-Off' as one activity throughout. After running allocation go to Allocate → Paste Responses → 🎂 Sub-Group Splitter. Select Bake-Off, define groups by house (K, W, D), generate printable lists. Allocation data unchanged."));
+  boA.appendChild(h("p",{style:{fontSize:"11px",color:"var(--text2)",lineHeight:"1.7"}},"Keep 'Bake-Off' as one activity throughout. After running allocation go to Allocate → Adjust → 🎂 Sub-groups. Select Bake-Off, define groups by house (K, W, D), generate printable lists. Allocation data unchanged."));
   const boB=h("div",{className:"card card-pad",style:{background:"var(--surface)"}});
   boB.appendChild(h("div",{style:{fontWeight:600,fontSize:"12px",marginBottom:"4px",color:"var(--amber)"}},"Option B — Rename & reallocate (separate capacity tracking)"));
   boB.appendChild(h("p",{style:{fontSize:"11px",color:"var(--text2)",lineHeight:"1.7"}},"1. Add 'Bake-Off K', 'Bake-Off W', 'Bake-Off D' as activities in Settings with their own capacities. 2. Use 🔧 Fix Activity Names to patch 'Bake-Off' → 'Bake-Off K' for K-house pupils in form data, repeat for W and D. 3. Delete original 'Bake-Off'. 4. Re-run allocation. The system will find the renamed activity and allocate correctly."));
@@ -11871,48 +12049,9 @@ function renderFormGuide(el){
 // ═══════════════════════════════════════════════
 // REGISTERS
 // ═══════════════════════════════════════════════
-function renderRegisters(el){
-  el.appendChild(h("div",{className:"page-header",style:{display:"flex",alignItems:"flex-start",justifyContent:"space-between"}},
-    h("div",null,h("h2",null,"Registers"),h("p",null,"Attendance by activity, whole-school summary, or full-term overview."))
-  ));
-
-  // View mode selector
-  if(!window._regMode)window._regMode="activity";
-  const modeBar=h("div",{style:{display:"flex",gap:"6px",marginBottom:"16px",flexWrap:"wrap"}});
-  [["activity","📝 By Activity"],["wholeschool","🏫 Whole School"],["termsummary","📊 Term Summary"]].forEach(([id,lbl])=>{
-    modeBar.appendChild(h("button",{
-      className:"btn "+(window._regMode===id?"btn-primary":"btn-ghost"),
-      onClick:()=>{window._regMode=id;const m=document.querySelector(".main");if(m){m.innerHTML="";renderRegisters(m);}}
-    },lbl));
-  });
-  el.appendChild(modeBar);
-
-  if(window._regMode==="wholeschool"){renderWholeSchoolRegisters(el);return;}
-  if(window._regMode==="termsummary"){renderTermSummary(el);return;}
-
-  if(!allocRes&&Object.keys(allocDateOverrides).length===0){
-    el.appendChild(h("div",{className:"alert alert-warn"},"Run allocation first (Allocate tab)."));return;
-  }
-
-  // Date tabs
-  if(window._regDate==null)window._regDate=nextLexDi()||0;   // v198: today's or the next date, not the year's first
-  const dateTabBar=h("div",{style:{display:"flex",gap:"4px",flexWrap:"wrap",marginBottom:"16px"}});
-  sortedDateIndices().forEach(di=>{ const d=dates[di];
-    const isActive=window._regDate===di;
-    dateTabBar.appendChild(h("button",{
-      className:"btn "+(isActive?"btn-primary":"btn-ghost"),
-      style:{fontSize:"11px"},
-      onClick:()=>{window._regDate=di;const m=document.querySelector(".main");if(m){const sy=m.scrollTop||window.scrollY;m.innerHTML="";renderRegisters(m);requestAnimationFrame(()=>{m.scrollTop=0;window.scrollTo(0,0);});}}
-    },d.label.replace("Sat ","")+" "+halfLabelShort(d.half)+(d.note?" ⚠":""))
-    );
-  });
-  el.appendChild(dateTabBar);
-
-  const di=window._regDate;
-  const d=dates[di];
-  if(!d){el.appendChild(h("div",{className:"alert alert-info"},"No dates configured."));return;}
-  const dateHalf=d.half||"S1";
-
+// v212: the activities with a register on a date. Shared by Registers and Downloads.
+function registerActNames(di){
+  const dateHalf=(dates[di]&&dates[di].half)||"S1";
   // Get all activities for this date — ONLY include activities scheduled on this specific date
   const engineActsForDate=new Set();
 
@@ -11940,9 +12079,101 @@ function renderRegisters(el){
   // All acts scheduled on this date (includes compulsory/designation) — the primary source
   actsOnThisDate.forEach(n=>engineActsForDate.add(n));
 
-  const actNames=[...engineActsForDate].filter(Boolean)
+  return [...engineActsForDate].filter(Boolean)
     .filter(n=>n.toLowerCase()!=="prep")  // Prep is not a senior-school activity; no register needed
     .sort((a,b)=>a.localeCompare(b));
+}
+// Every activity's register for one date, in one file (iSAMS-ready).
+function downloadRegisters(di,actNames){
+  const d=dates[di],dateHalf=d.half||"S1";
+  const rows=[["Tutor","Surname","Forename","Preferred Name","House","Year","Status","Activity","Lead Staff","Venue","Session","Sess A","Sess B","Date","Half-Term","Email"]];
+  actNames.forEach(an=>{
+    const act2=findActByName_exact(an);
+    const leadCode=act2?act2.lead:"";
+    const leadStaff=leadCode?staff.find(s=>s.c===leadCode):null;
+    const leadName=leadStaff?leadStaff.n:leadCode;
+    const venue=act2?act2.v||"":"";
+    const session=act2?act2.sess||"A+B":"A+B";
+    const actPupils=[];const seen2=new Set();
+    const addP2=(email)=>{
+      const ne=normEmail(email);if(seen2.has(ne))return;seen2.add(ne);
+      const p=findPupilOrLeaver(email)||{};   // v211
+      const ak=di+"|"+an+"|"+ne;
+      const att=getAtt(ak);
+      actPupils.push({surname:p.surname||"",forename:p.pref||p.forename||"",legal:p.forename||"",tutor:p.tutor||"",house:p.house||"",yg:p.yg||"",status:p.status||"",attA:att.a,attB:att.b,email:p.email||ne});
+    };
+    // Only add pupils via shared helper for correct override priority
+    const actOnDate=act2&&act2.di.includes(di);
+    {
+      const engMap2=buildEngMap();
+      const allNe2=getAllAllocEmails();
+      allNe2.forEach(ne2=>{
+        const eff2=getEffectiveAllocOnDate(ne2,di,engMap2);
+        if(eff2===an)addP2(ne2);
+      });
+    }
+    // Compulsory/designation — year group fill if no allocations found
+    if(!actPupils.length&&act2&&(act2.type==="compulsory"||act2.type==="designation")&&actOnDate){
+        const ygs=act2.yg&&act2.yg.includes("-")?(()=>{const[from,to]=act2.yg.split("-").map(Number);const r2=[];for(let y=from;y<=to;y++)r2.push("Year "+y);return r2;})():act2.yg?act2.yg.split(",").map(y=>"Year "+y.trim()):[];
+        pupils.filter(p=>ygs.length===0||ygs.includes(p.yg)).forEach(p=>addP2(p.email));
+      }
+    actPupils.sort(cmpPupilYgSurname);
+    actPupils.forEach(p=>rows.push([p.tutor,p.surname,p.forename,p.legal,p.house,displayYg(p.yg),p.status,an,leadName,venue,session,p.attA||"Not marked",p.attB||"Not marked",d.label,dateHalf,p.email]));
+  });
+  const csv=rows.map(r=>r.map(v=>(String(v||"").includes(",")||String(v||"").includes('"')?'"'+String(v||"").replace(/"/g,'""')+'"':v)).join(",")).join("\n");
+  const blob=new Blob(["\uFEFF"+csv],{type:"text/csv;charset=utf-8"}); // BOM for Excel
+  const url=URL.createObjectURL(blob);
+  const a2=document.createElement("a");a2.href=url;a2.download="LEX_Registers_"+d.label.replace(/\s+/g,"_")+"_"+dateHalf+".csv";
+  document.body.appendChild(a2);a2.click();document.body.removeChild(a2);URL.revokeObjectURL(url);
+  logAction("EXPORT","Full date CSV: "+d.label+" ("+actNames.length+" activities)");
+  toast("Full register CSV downloaded — "+(rows.length-1)+" pupils across "+actNames.length+" activities");
+}
+// v212: a register redraws itself often (a new date, "All Present"). On Allocate that used to wipe
+// the row of steps off the top of the page, with no way back but the main menu.
+function redrawRegisters(m){if(currentTab==="alloc")renderAlloc(m);else renderRegisters(m);}
+function renderRegisters(el){
+  el.appendChild(h("div",{className:"page-header",style:{display:"flex",alignItems:"flex-start",justifyContent:"space-between"}},
+    h("div",null,h("h2",null,"Registers"),h("p",null,"Attendance by activity, whole-school summary, or full-term overview."))
+  ));
+
+  // View mode selector
+  if(!window._regMode)window._regMode="activity";
+  const modeBar=h("div",{style:{display:"flex",gap:"6px",marginBottom:"16px",flexWrap:"wrap"}});
+  [["activity","📝 By Activity"],["wholeschool","🏫 Whole School"],["termsummary","📊 Term Summary"]].forEach(([id,lbl])=>{
+    modeBar.appendChild(h("button",{
+      className:"btn "+(window._regMode===id?"btn-primary":"btn-ghost"),
+      onClick:()=>{window._regMode=id;const m=document.querySelector(".main");if(m){m.innerHTML="";redrawRegisters(m);}}
+    },lbl));
+  });
+  el.appendChild(modeBar);
+
+  if(window._regMode==="wholeschool"){renderWholeSchoolRegisters(el);return;}
+  if(window._regMode==="termsummary"){renderTermSummary(el);return;}
+
+  if(!allocRes&&Object.keys(allocDateOverrides).length===0){
+    el.appendChild(h("div",{className:"alert alert-warn"},"Run allocation first (Allocate tab)."));return;
+  }
+
+  // Date tabs
+  if(window._regDate==null)window._regDate=nextLexDi()||0;   // v198: today's or the next date, not the year's first
+  const dateTabBar=h("div",{style:{display:"flex",gap:"4px",flexWrap:"wrap",marginBottom:"16px"}});
+  sortedDateIndices().forEach(di=>{ const d=dates[di];
+    const isActive=window._regDate===di;
+    dateTabBar.appendChild(h("button",{
+      className:"btn "+(isActive?"btn-primary":"btn-ghost"),
+      style:{fontSize:"11px"},
+      onClick:()=>{window._regDate=di;const m=document.querySelector(".main");if(m){const sy=m.scrollTop||window.scrollY;m.innerHTML="";redrawRegisters(m);requestAnimationFrame(()=>{m.scrollTop=0;window.scrollTo(0,0);});}}
+    },d.label.replace("Sat ","")+" "+halfLabelShort(d.half)+(d.note?" ⚠":""))
+    );
+  });
+  el.appendChild(dateTabBar);
+
+  const di=window._regDate;
+  const d=dates[di];
+  if(!d){el.appendChild(h("div",{className:"alert alert-info"},"No dates configured."));return;}
+  const dateHalf=d.half||"S1";
+
+  const actNames=registerActNames(di);
 
   if(!actNames.length){el.appendChild(h("div",{className:"alert alert-info"},"No activities on "+d.label+". Check activity dates in Settings."));return;}
 
@@ -11970,7 +12201,7 @@ function renderRegisters(el){
     actTabBar.appendChild(h("button",{
       className:"btn "+(window._regAct===an?"btn-primary":"btn-ghost"),
       style:{fontSize:"11px",borderLeft:"3px solid "+col},
-      onClick:()=>{window._regAct=an;const m=document.querySelector(".main");if(m){const sy=m.scrollTop||window.scrollY;m.innerHTML="";renderRegisters(m);requestAnimationFrame(()=>{const tw=m.querySelector(".table-wrap");if(tw)tw.scrollTop=0;window.scrollTo(0,sy);});}}
+      onClick:()=>{window._regAct=an;const m=document.querySelector(".main");if(m){const sy=m.scrollTop||window.scrollY;m.innerHTML="";redrawRegisters(m);requestAnimationFrame(()=>{const tw=m.querySelector(".table-wrap");if(tw)tw.scrollTop=0;window.scrollTo(0,sy);});}}
     },an+" ("+cnt+")"));
   });
   el.appendChild(actTabBar);
@@ -12015,7 +12246,7 @@ function renderRegisters(el){
     });
   }
   // For compulsory/designation activities — all pupils matching year group (activity must be on this date)
-  if(!pupilsForList.length&&act&&(act.type==="compulsory"||act.type==="designation")&&actsOnThisDate.has(actName)){
+  if(!pupilsForList.length&&act&&(act.type==="compulsory"||act.type==="designation")&&(act.di||[]).includes(di)){
     const ygMatch=pupils.filter(p=>{
       if(!act.yg)return true;
       const ygs=act.yg.includes("-")?
@@ -12067,7 +12298,7 @@ function renderRegisters(el){
       setAtt(p.attKey,sess,"present",actName);
     }
     logAction("ATTENDANCE","All present "+(sess==="a"?"P1":"P4")+": "+actName+" on "+d.label);
-    const m=document.querySelector(".main");if(m){const tw=m.querySelector(".table-wrap");const sy=tw?tw.scrollTop:0;const wy=window.scrollY;m.innerHTML="";renderRegisters(m);requestAnimationFrame(()=>{const tw2=m.querySelector(".table-wrap");if(tw2)tw2.scrollTop=sy;window.scrollTo(0,wy);}); }
+    const m=document.querySelector(".main");if(m){const tw=m.querySelector(".table-wrap");const sy=tw?tw.scrollTop:0;const wy=window.scrollY;m.innerHTML="";redrawRegisters(m);requestAnimationFrame(()=>{const tw2=m.querySelector(".table-wrap");if(tw2)tw2.scrollTop=sy;window.scrollTo(0,wy);}); }
   }
   if(_adminOffsite&&_adminShowA&&_adminShowB){
     btnGroup.appendChild(h("button",{className:"btn btn-success btn-sm",onClick:()=>adminMarkAllSession("a")},"✓ All Present (offsite — both)"));
@@ -12094,47 +12325,7 @@ function renderRegisters(el){
 
   // Download ALL activities for this date — iSAMS-ready format
   btnGroup.appendChild(h("button",{className:"btn btn-primary btn-sm",onClick:()=>{
-    const rows=[["Tutor","Surname","Forename","Preferred Name","House","Year","Status","Activity","Lead Staff","Venue","Session","Sess A","Sess B","Date","Half-Term","Email"]];
-    actNames.forEach(an=>{
-      const act2=findActByName_exact(an);
-      const leadCode=act2?act2.lead:"";
-      const leadStaff=leadCode?staff.find(s=>s.c===leadCode):null;
-      const leadName=leadStaff?leadStaff.n:leadCode;
-      const venue=act2?act2.v||"":"";
-      const session=act2?act2.sess||"A+B":"A+B";
-      const actPupils=[];const seen2=new Set();
-      const addP2=(email)=>{
-        const ne=normEmail(email);if(seen2.has(ne))return;seen2.add(ne);
-        const p=findPupilOrLeaver(email)||{};   // v211
-        const ak=di+"|"+an+"|"+ne;
-        const att=getAtt(ak);
-        actPupils.push({surname:p.surname||"",forename:p.pref||p.forename||"",legal:p.forename||"",tutor:p.tutor||"",house:p.house||"",yg:p.yg||"",status:p.status||"",attA:att.a,attB:att.b,email:p.email||ne});
-      };
-      // Only add pupils via shared helper for correct override priority
-      const actOnDate=act2&&act2.di.includes(di);
-      {
-        const engMap2=buildEngMap();
-        const allNe2=getAllAllocEmails();
-        allNe2.forEach(ne2=>{
-          const eff2=getEffectiveAllocOnDate(ne2,di,engMap2);
-          if(eff2===an)addP2(ne2);
-        });
-      }
-      // Compulsory/designation — year group fill if no allocations found
-      if(!actPupils.length&&act2&&(act2.type==="compulsory"||act2.type==="designation")&&actOnDate){
-          const ygs=act2.yg&&act2.yg.includes("-")?(()=>{const[from,to]=act2.yg.split("-").map(Number);const r2=[];for(let y=from;y<=to;y++)r2.push("Year "+y);return r2;})():act2.yg?act2.yg.split(",").map(y=>"Year "+y.trim()):[];
-          pupils.filter(p=>ygs.length===0||ygs.includes(p.yg)).forEach(p=>addP2(p.email));
-        }
-      actPupils.sort(cmpPupilYgSurname);
-      actPupils.forEach(p=>rows.push([p.tutor,p.surname,p.forename,p.legal,p.house,displayYg(p.yg),p.status,an,leadName,venue,session,p.attA||"Not marked",p.attB||"Not marked",d.label,dateHalf,p.email]));
-    });
-    const csv=rows.map(r=>r.map(v=>(String(v||"").includes(",")||String(v||"").includes('"')?'"'+String(v||"").replace(/"/g,'""')+'"':v)).join(",")).join("\n");
-    const blob=new Blob(["\uFEFF"+csv],{type:"text/csv;charset=utf-8"}); // BOM for Excel
-    const url=URL.createObjectURL(blob);
-    const a2=document.createElement("a");a2.href=url;a2.download="LEX_Registers_"+d.label.replace(/\s+/g,"_")+"_"+dateHalf+".csv";
-    document.body.appendChild(a2);a2.click();document.body.removeChild(a2);URL.revokeObjectURL(url);
-    logAction("EXPORT","Full date CSV: "+d.label+" ("+actNames.length+" activities)");
-    toast("Full register CSV downloaded — "+rows.length-1+" pupils across "+actNames.length+" activities");
+    downloadRegisters(di,actNames);   // v212: shared with Downloads
   }},"⬇ Full Date Register CSV"));
 
   hdr.appendChild(btnGroup);
@@ -12166,7 +12357,7 @@ function renderRegisters(el){
           setAtt(p.attKey,sess,e.target.value,actName);
           logAction("ATTENDANCE",p.surname+" "+p.forename+": "+sess.toUpperCase()+"="+e.target.value+" — "+actName+" "+d.label);
           e.target.style.color=attColor(e.target.value);e.target.style.fontWeight=e.target.value?"600":"400";e.target.style.background=attBg(e.target.value);
-          if(sess==="a"&&_offsite){const m=document.querySelector(".main");if(m){const tw=m.querySelector(".table-wrap");const sy=tw?tw.scrollTop:0;const wy=window.scrollY;m.innerHTML="";renderRegisters(m);requestAnimationFrame(()=>{const tw2=m.querySelector(".table-wrap");if(tw2)tw2.scrollTop=sy;window.scrollTo(0,wy);}); }}
+          if(sess==="a"&&_offsite){const m=document.querySelector(".main");if(m){const tw=m.querySelector(".table-wrap");const sy=tw?tw.scrollTop:0;const wy=window.scrollY;m.innerHTML="";redrawRegisters(m);requestAnimationFrame(()=>{const tw2=m.querySelector(".table-wrap");if(tw2)tw2.scrollTop=sy;window.scrollTo(0,wy);}); }}
         }
       });
       ATT_CODES.forEach(({v,short})=>{const o=h("option",{value:v},short);if(v===attVal)o.selected=true;sel.appendChild(o);});
@@ -12221,7 +12412,7 @@ function renderWholeSchoolRegisters(el){
     dateTabBar.appendChild(h("button",{
       className:"btn "+(window._regDate===di?"btn-primary":"btn-ghost"),
       style:{fontSize:"11px"},
-      onClick:()=>{window._regDate=di;const m=document.querySelector(".main");if(m){m.innerHTML="";renderRegisters(m);}}
+      onClick:()=>{window._regDate=di;const m=document.querySelector(".main");if(m){m.innerHTML="";redrawRegisters(m);}}
     },d.label.replace("Sat ","")+"\u00a0"+halfLabelShort(d.half)+(d.note?" ⚠":"")));
   });
   el.appendChild(dateTabBar);
@@ -12285,7 +12476,7 @@ function renderWholeSchoolRegisters(el){
 
   filterRow.appendChild(h("button",{className:"btn btn-ghost btn-xs",onClick:()=>{
     window._wsRegFilter={text:"",yg:"all",house:"all",att:"all",act:"all"};
-    const m=document.querySelector(".main");if(m){m.innerHTML="";renderRegisters(m);}
+    const m=document.querySelector(".main");if(m){m.innerHTML="";redrawRegisters(m);}
   }},"Clear"));
   el.appendChild(filterRow);
 
@@ -12341,7 +12532,7 @@ function renderWholeSchoolRegisters(el){
       if(s.col===col)s.dir=s.dir==="asc"?"desc":"asc";
       else{s.col=col;s.dir="asc";}
       // Re-render header arrows + body
-      const m=document.querySelector(".main");if(m){const sy=window.scrollY;const tw=m.querySelector(".table-wrap");const tsy=tw?tw.scrollTop:0;m.innerHTML="";renderRegisters(m);requestAnimationFrame(()=>{window.scrollTo(0,sy);const tw2=document.querySelector(".table-wrap");if(tw2)tw2.scrollTop=tsy;});}
+      const m=document.querySelector(".main");if(m){const sy=window.scrollY;const tw=m.querySelector(".table-wrap");const tsy=tw?tw.scrollTop:0;m.innerHTML="";redrawRegisters(m);requestAnimationFrame(()=>{window.scrollTo(0,sy);const tw2=document.querySelector(".table-wrap");if(tw2)tw2.scrollTop=tsy;});}
     }},label,arrow);
   }
 
@@ -12495,7 +12686,7 @@ function renderTermSummary(el){
   [["a","P1 (9am)"],["b","P4 (11am)"],["both","Both"]].forEach(([v,lbl])=>{
     sessRow.appendChild(h("button",{
       className:"btn btn-xs "+(window._termSumSess===v?"btn-primary":"btn-ghost"),
-      onClick:()=>{window._termSumSess=v;const m=document.querySelector(".main");if(m){const sy=window.scrollY;m.innerHTML="";renderRegisters(m);requestAnimationFrame(()=>window.scrollTo(0,sy));}}
+      onClick:()=>{window._termSumSess=v;const m=document.querySelector(".main");if(m){const sy=window.scrollY;m.innerHTML="";redrawRegisters(m);requestAnimationFrame(()=>window.scrollTo(0,sy));}}
     },lbl));
   });
   const showBoth=window._termSumSess==="both";
@@ -12505,16 +12696,7 @@ function renderTermSummary(el){
 
   // CSV export button (always exports both sessions)
   el.appendChild(h("button",{className:"btn btn-ghost btn-sm mb-12",onClick:()=>{
-    const hdr=["Surname","Forename","Year","House","Tutor",
-      ...lexDates.flatMap(d=>[d.label.replace("Sat ","")+"\u00a0P1",d.label.replace("Sat ","")+"\u00a0P4"])
-    ];
-    const rows=[hdr];
-    sorted.forEach(p=>{
-      const ne=normEmail(p.email);
-      rows.push([p.surname||"",p.pref||p.forename||"",displayYg(p.yg||""),p.house||"",p.tutor||"",
-        ...lexDates.flatMap(d=>[getP1(ne,d.di)||"",getP4(ne,d.di)||""])
-      ]);
-    });
+    const rows=attendanceRows(sorted,lexDates.map(d=>d.di),allocCache);
     navigator.clipboard.writeText(rows.map(r=>r.join("\t")).join("\n")).then(()=>toast("Term summary copied — paste into Excel"));
   }},"📋 Export full term CSV (both sessions)"));
 
@@ -12721,7 +12903,7 @@ function renderPupils(el){
       const clear=async list=>{
         const n=list.reduce((t,l)=>t+l.on.length,0),fm=list.filter(l=>l.forms).length;
         if(!confirm("Clear "+n+" place"+(n===1?"":"s")+" on Saturdays to come for "+(list.length===1?_leaverLabel(list[0].ne):list.length+" pupils who are not on the roster")+"?\n\nPast Saturdays and registers are kept."+
-          (fm?"\n\n"+(list.length===1?"They have":fm+" of them have")+" form choices, which go too. If that is a pupil's response under the wrong address, cancel and correct it on Paste Responses first.":"")))return;
+          (fm?"\n\n"+(list.length===1?"They have":fm+" of them have")+" form choices, which go too. If that is a pupil's response under the wrong address, cancel and correct it under Allocate → Check first.":"")))return;
         if(!(await snapshotBeforeAction("clearing entries for pupils who have left")))return;
         const done=clearFutureEntries(list.map(l=>l.ne));
         saveAll();toast(done+" place"+(done===1?"":"s")+" cleared. Past Saturdays kept.");
@@ -13948,12 +14130,40 @@ function generateRASheet(actName,dateIdx){
 // ═══════════════════════════════════════════════
 // NOTICES — Friday email notice + pupil timetables
 // ═══════════════════════════════════════════════
+// Pupils still to choose for the term being allocated. v153: a pupil is only chased if they are
+// actually missing an allocation: Out of School, a prescribed carousel and a bulk assignment all
+// place someone without a form. Partial cover isn't enough — a pupil placed on one Saturday out of
+// four still needs to choose for the others.
+function pupilsMissingChoices(){
+  const formEmails=new Set(formData.map(f=>normEmail(f.email))),halves=_formHalves();
+  const over=halves.map(hf=>new Set(Object.keys(allocOverrides[hf.toLowerCase()]||{}).map(normEmail).filter(Boolean)));
+  return pupils.filter(p=>{
+    if(!p.email)return false;
+    const ne=normEmail(p.email);
+    if(formEmails.has(ne)||over.some(s=>s.has(ne)))return false;
+    const cov=halves.filter(hf=>{try{return !!_centralCoverFor(ne,hf);}catch(_){return false;}});
+    if(halves.length&&cov.length>=halves.length)return false;   // placed in every half — nothing to chase
+    p._partialCover=cov.map(halfLabel).join(", ");
+    return true;
+  });
+}
+// v128: one row per pupil, for posting reminders to parents. Columns mirror the Pupils tab, plus
+// one Parent Email column per contact uploaded.
+function missingChoicesCsv(list,label){
+  if(!list.length){toast("Nothing to export");return;}
+  const par=p=>((p.contacts||[]).map(c=>c&&c.email).filter(Boolean)),max=list.reduce((m,p)=>Math.max(m,par(p).length),0);
+  const rows=[["Tutor","Forename","Preferred Forename","Surname","House","Year","Email",...Array.from({length:max},(_,i)=>"Parent Email "+(i+1))]]
+    .concat(list.slice().sort(cmpPupilYgSurname).map(p=>[p.tutor||"",p.forename||"",p.pref||"",p.surname||"",p.house||"",displayYg(p.yg||""),p.email||"",
+      ...Array.from({length:max},(_,i)=>par(p)[i]||"")]));
+  downloadCsv("LEX_MissingChoices_"+label+"_"+new Date().toISOString().slice(0,10)+".csv",rows,
+    list.length+" pupil"+(list.length===1?"":"s")+" exported"+(max?" (up to "+max+" parent email"+(max===1?"":"s")+")":" — no parent contacts uploaded"));
+}
 function renderNotices(el){
   el.appendChild(h("div",{className:"page-header"},h("h2",null,"Notices & Timetables"),h("p",null,"Generate Friday email notices, pupil timetables, and missing submission lists")));
 
   // Friday notice generator
   const noticeCard=h("div",{className:"card card-pad mb-20"});
-  noticeCard.appendChild(h("div",{style:{fontWeight:700,fontSize:"14px",marginBottom:"4px"}},"Friday Email Notice"));
+  noticeCard.appendChild(h("div",{id:"nt-friday",style:{scrollMarginTop:"120px",fontWeight:700,fontSize:"14px",marginBottom:"4px"}},"Friday Email Notice"));
   noticeCard.appendChild(h("p",{style:{fontSize:"11px",color:"var(--text3)",marginBottom:"12px"}},"Select a date to generate the activity list with venues, lead staff, and notes for the pupil email notice."));
   const noticeDateSel=h("select",{id:"notice-date-sel",style:{width:"220px",marginBottom:"12px"}});
   sortedDateIndices().forEach(i=>{const d=dates[i];noticeDateSel.appendChild(h("option",{value:String(i)},d.label+" — "+(halfLabel(d.half))));});
@@ -13969,7 +14179,7 @@ function renderNotices(el){
 
   // Missing submissions
   el.appendChild(h("hr",{className:"section-divider"}));
-  el.appendChild(h("div",{style:{fontWeight:700,fontSize:"14px",marginBottom:"4px"}},"Missing Form Submissions"));
+  el.appendChild(h("div",{id:"nt-missing",style:{scrollMarginTop:"120px",fontWeight:700,fontSize:"14px",marginBottom:"4px"}},"Missing Form Submissions"));
   el.appendChild(h("p",{style:{fontSize:"11px",color:"var(--text3)",marginBottom:"8px"}},"Pupils with no form submission and no manual allocation. Copy emails to prompt them to submit."));
 
   // Per-year-group form URLs
@@ -14010,46 +14220,7 @@ function renderNotices(el){
   el.appendChild(urlCard);
 
   const formEmails=new Set(formData.map(f=>normEmail(f.email)));
-  // All emails that have any kind of allocation (form OR override)
-  const allocatedEmails=new Set([
-    ...formData.map(f=>normEmail(f.email)),
-    ...Object.keys(allocOverrides[_h1().toLowerCase()]||{}).map(normEmail),
-    ...Object.keys(allocOverrides[_h2().toLowerCase()]||{}).map(normEmail),
-    ...Object.keys(allocDateOverrides).map(k=>k.split("|")[1]).filter(Boolean),
-  ].filter(Boolean));
-  // v153: a pupil is only chased for a submission if they are actually missing an
-  // allocation. This previously looked at half-term overrides ONLY, so anyone placed
-  // through per-date overrides — Out of School, a prescribed carousel, a bulk assignment —
-  // was still being emailed for a form they did not need to fill in. (allocatedEmails
-  // above already included per-date overrides but was never consulted here.)
-  const overriddenEmails=new Set([
-    ...Object.keys(allocOverrides[_h1().toLowerCase()]||{}).map(normEmail),
-    ...Object.keys(allocOverrides[_h2().toLowerCase()]||{}).map(normEmail),
-  ].filter(Boolean));
-  // Cover for one form half: a half-term override, or per-date overrides on EVERY date of
-  // that half. Partial cover is deliberately not enough — a pupil placed on one Saturday
-  // out of four still needs to choose for the others.
-  const _halfCovered=(ne2,half)=>{
-    const m=allocOverrides[half.toLowerCase()]||{};
-    if(Object.keys(m).some(k=>normEmail(k)===ne2))return true;
-    try{return !!_centralCoverFor(ne2,half);}catch(_){return false;}
-  };
-  const _coverState=p=>{
-    const ne2=normEmail(p.email);
-    const halves=_formHalves();
-    const covered=halves.filter(h2=>_halfCovered(ne2,h2));
-    return {covered:covered.length,total:halves.length,halves:covered};
-  };
-  const missingPupils=pupils.filter(p=>{
-    if(!p.email)return false;
-    const ne2=normEmail(p.email);
-    if(formEmails.has(ne2))return false;
-    if(overriddenEmails.has(ne2))return false;
-    const c=_coverState(p);
-    if(c.total&&c.covered>=c.total)return false;   // placed in every half — nothing to chase
-    p._partialCover=c.covered>0?c.halves.map(halfLabel).join(", "):"";
-    return true;
-  });
+  const missingPupils=pupilsMissingChoices();   // v212: shared with Allocate
   if(missingPupils.length===0&&formData.length>0){
     el.appendChild(h("div",{className:"alert alert-success mb-12"},"All pupils have submitted!"));
   }else if(formData.length===0){
@@ -14057,35 +14228,10 @@ function renderNotices(el){
   }else{
     const missByYg={};
     missingPupils.forEach(p=>{const yg=p.yg||"Unknown";if(!missByYg[yg])missByYg[yg]=[];missByYg[yg].push(p);});
-    // v128: CSV export of missing-choice pupils, for posting reminders to parents.
-    // Columns mirror the Pupils tab, plus one Parent Email column per contact uploaded.
-    const _csvCell=v=>{const t=String(v==null?"":v);return /[",\r\n]/.test(t)?'"'+t.replace(/"/g,'""')+'"':t;};
-    const _parentEmails=p=>((p.contacts||[]).map(c=>c&&c.email).filter(Boolean));
-    const _mcYgNum=yg=>{const m=String(yg||"").match(/(\d+)/);return m?parseInt(m[1],10):999;};
-    const _missingCsv=(list,label)=>{
-      if(!list.length){toast("Nothing to export");return;}
-      const maxPar=list.reduce((m,p)=>Math.max(m,_parentEmails(p).length),0);
-      const head=["Tutor","Forename","Preferred Forename","Surname","House","Year","Email"];
-      for(let i=1;i<=maxPar;i++)head.push("Parent Email "+i);
-      const sorted=list.slice().sort((a,b)=>_mcYgNum(a.yg)-_mcYgNum(b.yg)||(a.surname||"").localeCompare(b.surname||"")||(a.forename||"").localeCompare(b.forename||""));
-      const rows=[head].concat(sorted.map(p=>{
-        const pe=_parentEmails(p);
-        const r=[p.tutor||"",p.forename||"",p.pref||"",p.surname||"",p.house||"",displayYg(p.yg||""),p.email||""];
-        for(let i=0;i<maxPar;i++)r.push(pe[i]||"");
-        return r;
-      }));
-      const csv=rows.map(r=>r.map(_csvCell).join(",")).join("\r\n");
-      const blob=new Blob(["\ufeff"+csv],{type:"text/csv;charset=utf-8;"}); // BOM so Excel reads UTF-8
-      const url=URL.createObjectURL(blob);
-      const a2=document.createElement("a");a2.href=url;
-      a2.download="LEX_MissingChoices_"+label+"_"+new Date().toISOString().slice(0,10)+".csv";
-      document.body.appendChild(a2);a2.click();document.body.removeChild(a2);URL.revokeObjectURL(url);
-      toast(list.length+" pupil"+(list.length===1?"":"s")+" exported"+(maxPar?" (up to "+maxPar+" parent email"+(maxPar===1?"":"s")+")":" — no parent contacts uploaded"));
-    };
     const allExpRow=h("div",{className:"flex mb-12",style:{gap:"8px",flexWrap:"wrap",alignItems:"center"}});
     allExpRow.appendChild(h("div",{style:{fontSize:"12px",color:"var(--text3)",flex:1}},
       missingPupils.length+" pupil"+(missingPupils.length===1?"":"s")+" missing choices across "+Object.keys(missByYg).length+" year group"+(Object.keys(missByYg).length===1?"":"s")));
-    allExpRow.appendChild(h("button",{className:"btn btn-primary btn-sm",onClick:()=>_missingCsv(missingPupils,"All")},"⬇ Export all missing choices (CSV)"));
+    allExpRow.appendChild(h("button",{className:"btn btn-primary btn-sm",onClick:()=>missingChoicesCsv(missingPupils,"All")},"⬇ Export all missing choices (CSV)"));
     el.appendChild(allExpRow);
     ygSort(Object.keys(missByYg)).forEach(yg=>{
       const ygPupils=missByYg[yg].sort((a,b)=>(a.surname||"").localeCompare(b.surname||""));
@@ -14105,7 +14251,7 @@ function renderNotices(el){
         navigator.clipboard.writeText(emails+"\n\n"+msg).then(()=>toast(ygPupils.length+" emails + message copied"));
       }},"📋 Copy Pupil Emails + Message"));
       btnRow.appendChild(h("button",{className:"btn btn-ghost btn-sm",
-        onClick:()=>_missingCsv(ygPupils,"Y"+String(displayYg(yg)).replace(/[^A-Za-z0-9]/g,""))},"⬇ Export missing choices"));
+        onClick:()=>missingChoicesCsv(ygPupils,"Y"+String(displayYg(yg)).replace(/[^A-Za-z0-9]/g,""))},"⬇ Export missing choices"));
       // Tutor email button — look up full staff email from staff records
       const tutorCodes=[...new Set(ygPupils.map(p=>p.tutor).filter(Boolean))];
       if(tutorCodes.length>0){
@@ -14147,7 +14293,7 @@ function renderNotices(el){
 
   // ── Missing / Unassigned Allocations ──────────────────────────────────────
   el.appendChild(h("hr",{className:"section-divider"}));
-  el.appendChild(h("div",{style:{fontWeight:700,fontSize:"14px",marginBottom:"4px"}},"Missing or Unassigned Allocations"));
+  el.appendChild(h("div",{id:"nt-gaps",style:{scrollMarginTop:"120px",fontWeight:700,fontSize:"14px",marginBottom:"4px"}},"Missing or Unassigned Allocations"));
   el.appendChild(h("p",{style:{fontSize:"11px",color:"var(--text3)",marginBottom:"12px"}},"Pupils who have at least one LEX date where they have no effective allocation (no engine result, no override, or explicitly unassigned). Each row shows the specific dates affected and gives three one-click copy buttons."));
 
   // House → HP mapping (persisted to localStorage, editable inline)
@@ -14441,7 +14587,7 @@ function renderNotices(el){
   }
 
   el.appendChild(h("hr",{className:"section-divider"}));
-  el.appendChild(h("div",{style:{fontWeight:700,fontSize:"14px",marginBottom:"4px"}},"Pupil Allocation Timetables"));
+  el.appendChild(h("div",{id:"nt-timetables",style:{scrollMarginTop:"120px",fontWeight:700,fontSize:"14px",marginBottom:"4px"}},"Pupil Allocation Timetables"));
   el.appendChild(h("p",{style:{fontSize:"11px",color:"var(--text3)",marginBottom:"12px"}},"All pupils shown — allocated activity or 'Awaiting submission' if no form received. Copy and paste into Google Classroom."));
 
   // Build rows from ALL pupils in directory
@@ -14628,7 +14774,7 @@ function renderNotices(el){
 
   // ── Change Notification Report ──────────────────────────────────────────────
   el.appendChild(h("hr",{className:"section-divider"}));
-  el.appendChild(h("div",{style:{fontWeight:700,fontSize:"14px",marginBottom:"4px"}},"✉ Allocation Change Report"));
+  el.appendChild(h("div",{id:"nt-changes",style:{scrollMarginTop:"120px",fontWeight:700,fontSize:"14px",marginBottom:"4px"}},"✉ Allocation Change Report"));
   el.appendChild(h("p",{style:{fontSize:"11px",color:"var(--text3)",marginBottom:"12px"}},"Compares current effective allocations (including all overrides) against the original engine results. Generates a list of pupils whose allocation has changed, grouped by activity, with email addresses for notification."));
   const notifyOutput=h("div",null);
   el.appendChild(h("button",{className:"btn btn-primary mb-12",onClick:()=>{
@@ -15119,7 +15265,7 @@ function renderNotepad(el){
   function buildSubGroupsTab(){
     const actNames=Object.keys(savedSubGroups).sort();
     if(!actNames.length){
-      subContent.appendChild(h("div",{className:"alert alert-info"},"No sub-groups saved yet. Use the 🎂 Sub-Group Splitter in Allocate → Paste Responses, then click Save Sub-Groups."));
+      subContent.appendChild(h("div",{className:"alert alert-info"},"No sub-groups saved yet. Use Allocate → Adjust → 🎂 Sub-groups, then click Save Sub-Groups."));
       return;
     }
     subContent.appendChild(h("div",{className:"alert alert-info mb-12",style:{fontSize:"11px"}},"Sub-groups saved here are also visible in Notices & Timetables — pupil timetables will show which sub-group each pupil belongs to."));
