@@ -2582,7 +2582,7 @@ var LOG_SRC = [
   grab("function _logQueueSync(){", "\r\n}", "_logQueueSync"),
   grab("function _sharedLog(action,detail,ts){", "\r\n}", "_sharedLog"),
   grab("async function _flushSharedLog(){", "\r\n}", "_flushSharedLog"),
-  grab("async function sharedLogLoad(kind,limit){", "\r\n}", "sharedLogLoad")
+  grab("async function sharedLogLoad(kind,limit,like){", "\r\n}", "sharedLogLoad")
 ].join("\n");
 var mkLogClient = (srv, ls, o) => new Function("SRV", "LS", "O", `
   let activityLog=[],_logUser="Gideon";const PFX=O.pfx||"lex12",CURRENT_VERSION="vTEST",_clientId=O.id||"cDEVICE0001";
@@ -5046,6 +5046,81 @@ function v214Tests() {
   t("staff can sort timetables by what pupils do on a date; those with nothing come last", o === "Birch,Ash,Cole,Dale", o);
 }
 
+function v215Tests() {
+  S("v215 — one pupil, all year");
+  const D = [{ full: "12/09/2026", half: "A1", label: "Sat 12 Sep 2026" }, { full: "09/01/2027", half: "Sp1", label: "Sat 9 Jan 2027" }, { full: "16/01/2027", half: "Sp1", label: "Sat 16 Jan 2027" }, { full: "13/03/2027", half: "Sp2", label: "Sat 13 Mar 2027" }];
+  const A = [{ n: "Golf", di: [0, 1, 2, 3] }, { n: "Chess", di: [1, 2] }, { n: "Bake-Off", di: [0, 1, 2] }, { n: "Bake-Off K", di: [1, 2] }, { n: "Rowing", di: [0] }];
+  const M = W => new Function("W", `
+    const dates=W.dates,acts=W.acts,pupils=W.pupils||[],formData=W.fd||[],allocRes=W.res||[],allocOverrides=W.ovr||{},allocDateOverrides=W.ado||{},attendance=W.att||{},activityLog=W.log||[],SPECIAL_ALLOCS=new Set();
+    let _engMapCache=null;
+    function _todayYmd(){return 20261224;}
+    function normEmail(e){return String(e||"").trim().toLowerCase();}
+    function buildEngMap(){const m={};allocRes.forEach(r=>{if(r.alloc&&!r.isOverride)m[normEmail(r.email)+"|"+r.half]=r.alloc;});return m;}
+    function findActByName_exact(n){return acts.find(a=>a.n===n)||null;} function findActByName(n){return acts.find(a=>a.n.toLowerCase()===String(n||"").toLowerCase())||null;}
+    function _formHalves(){return ["Sp1","Sp2"];} function cmpPupilYgSurnameRaw(a,b){return (a.surname||"").localeCompare(b.surname||"");}
+    ${["function parseDateDmy(", "function sortedDateIndices(){", "function _diHasHappened(di,todayYmd){", "function halfLabel(half){", "function getEffectiveAllocOnDate(ne,di,engMap){", "function _stripChargeSuffix(",
+      "function _choicesFor(fd,half){", "function _resolveChoice(raw){", "function _halfOverrideKey(half,ne){", "function allocOverrideReason(half,email){", "function allocRegisterSaysOnDate(email,di){",
+      "function findPupilsLike(q){", "function _whyNotText(w){", "function pupilYear(email){", "function pupilLogLine(r,ne,yg){", "function pupilChanges(ne,yg,cloud){"].map(a => grab(a, "\r\n}", a)).join("\n")}
+    ${["function halvesInOrder(){", "function _isOutOfSchool(v){", "function _actFamily(n){", "function _relatedAct(a,b){", "function _formSlot("].map(a => grab(a, "\r\n", a)).join("\n")}
+    ${grab("const OVR_REASONS={", "\r\n};", "OVR_REASONS")}
+    return {pupilYear,pupilLogLine,pupilChanges,findPupilsLike,_whyNotText};`)(Object.assign({ dates: D, acts: A }, W));
+  const E = "ann@example.test", H = (W, half) => M(W).pupilYear(E).find(x => x.half === half);
+  // choices
+  let x = H({ fd: [{ email: E, s1c1: "Golf", s1c2: "Chess", s1c3: "Zorbing" }], res: [{ email: E, half: "Sp1", alloc: "Chess", lvl: 2, st: "2ND", whyNot: [{ act: "Golf", reason: "full", detail: "8/8" }] }] }, "Sp1");
+  t("a choice they missed says why, one they got says so", x.choices.map(c => c.name + ":" + c.note).join("|") === "Golf:Full (8 of 8) by the time they were placed|Chess:Got it|Zorbing:", JSON.stringify(x.choices));
+  t("how they were placed is in words", x.how === "The run gave them Chess, their 2nd choice.", x.how);
+  x = H({ fd: [{ email: E, s1c1: "Chess" }], res: [{ email: E, half: "A1", alloc: "Golf", lvl: 1, st: "1ST", s1c1: "Golf", s1c2: "Rowing" }] }, "A1");
+  t("an earlier term shows the choices its own run used, not this term's responses", x.choices.map(c => c.name).join() === "Golf,Rowing" && x.choices[0].got && !x.choices[1].got, JSON.stringify(x.choices));
+  x = H({ fd: [{ email: E, s1c1: "Bake-Off" }], ado: { ["1|" + E]: "Bake-Off K", ["2|" + E]: "Bake-Off K" }, res: [{ email: E, half: "Sp1", alloc: "Bake-Off", lvl: 1, st: "1ST" }] }, "Sp1");
+  t("a group of the activity they chose counts as getting it, on the days they are on it", x.choices[0].got && x.choices[0].note === "Got it, as Bake-Off K" && x.how === "The run gave them Bake-Off, their 1st choice.", JSON.stringify(x));
+  x = H({ fd: [{ email: E, s1c1: "Golf" }], ado: { ["1|" + E]: "Chess", ["2|" + E]: "Chess" }, res: [{ email: E, half: "Sp1", alloc: "Golf", lvl: 1, st: "1ST" }] }, "Sp1");
+  t("a place they never took up isn't called theirs", !x.choices[0].got && x.on.join() === "Chess" && x.how.endsWith("Changes since then took them off it on every Saturday."), JSON.stringify(x));
+  x = H({ fd: [{ email: E, s1c1: "Golf", s1c2: "Golf", s1c3: "Chess" }], res: [{ email: E, half: "Sp1", alloc: "Golf", lvl: 1, st: "1ST" }] }, "Sp1");
+  t("the same choice twice counts once", x.choices.filter(c => c.got).length === 1 && x.choices[1].note === "The same choice again" && !x.how.includes("Changes since"), JSON.stringify(x));
+  // by hand, set for them, none
+  const ovr = { sp1: { [E]: "Chess" }, _reason: { sp1: { [E]: { to: "Chess", why: "missed" } } } };
+  x = H({ ovr, res: [{ email: E, half: "Sp1", alloc: "Chess", lvl: 0, st: "OVERRIDE", isOverride: true }] }, "Sp1");
+  t("moved by hand says so, with the reason", x.how === "Put on Chess by hand for the half-term (swapped after missing out).", x.how);
+  t("…and one stored with capitals is found", H({ ovr: { sp1: { "Ann@Example.test": "Chess" } } }, "Sp1").how.startsWith("Put on Chess by hand"));
+  t("taken off by hand", H({ ovr: { sp1: { [E]: "__UNASSIGNED__" } } }, "Sp1").how === "Taken off by hand for the half-term.");
+  t("no place, set for them, and out of school are told apart", H({ res: [{ email: E, half: "Sp1", alloc: null, st: "UNMATCHED" }] }, "Sp1").how.startsWith("The run had no place") &&
+    H({ res: [{ email: E, half: "Sp1", alloc: "Golf", st: "CENTRAL" }] }, "Sp1").how === "Every Saturday was set for them." && H({ res: [{ email: E, half: "Sp1", alloc: "Out of school", st: "CENTRAL" }] }, "Sp1").how === "Out of school every Saturday.");
+  t("chose but not placed yet; and one-off entries only", H({ fd: [{ email: E, s1c1: "Golf" }] }, "Sp1").how === "Not placed yet." && H({ ado: { ["1|" + E]: "Golf" } }, "Sp1").how === "Set Saturday by Saturday.");
+  t("priority from missing out earlier is mentioned", H({ res: [{ email: E, half: "Sp2", alloc: "Golf", lvl: 1, st: "1ST", missedHalves: ["Sp1"] }] }, "Sp2").how.endsWith("because they missed their first choice in Spring 1."));
+  t("a half-term with nothing at all is marked empty", (() => { const y = M({}).pupilYear(E); return y.map(v => v.half).join() === "A1,Sp1,Sp2" && y.every(v => !v.any) && y[0].past && !y[1].past; })());
+  t("the register is read whatever activity it was taken under, for past Saturdays only", (() => { const y = M({ att: { ["0|Rowing|" + E]: { a: "present", b: "absent" }, ["1|Golf|" + E]: { a: "present" } } }).pupilYear(E); return y[0].sats[0].mark.act === "Rowing" && !y[1].sats[0].mark; })());
+  // the log
+  const L = (action, detail, yg) => M({}).pupilLogLine({ action, detail }, E, yg);
+  const lines = [
+    ["OVERRIDE_DATE", `1|${E}: Golf → Out of school`, "9 Jan 2027: Golf → Out of school"],
+    ["OVERRIDE_DATE", `1|${E}: Golf → cleared`, "9 Jan 2027: one-off entry cleared (was Golf)"],
+    ["OVERRIDE_DATE", `${E}: → Chess (Move a pupil: Sat 9 Jan 2027, was Golf)`, "Moved to Chess: Sat 9 Jan 2027, was Golf"],
+    ["OVERRIDE", `${E} (SP1): — → Chess`, "Spring 1, the half-term: put on Chess"],
+    ["OVERRIDE", `${E} (SP1): Golf → Chess`, "Spring 1, the half-term: Golf → Chess"],
+    ["OVERRIDE", `${E} (SP1): Golf → cleared (engine places them)`, "Spring 1, the half-term: override taken off (was Golf)"],
+    ["OVERRIDE", `${E} (SP1): — → Chess (Move a pupil: Sat 9 Jan 2027, was Golf)`, "Spring 1, moved to Chess: Sat 9 Jan 2027, was Golf"],
+    ["OVERRIDE_REASON", `${E} (SP1): Chess — Changed first choice`, "Spring 1, reason given for Chess: changed first choice"],
+    ["OVERRIDE", `Per-date move made a half-term override: ${E} Spring 1 Golf → Chess`, "One-off entries made into a half-term move: Spring 1 Golf → Chess"],
+    ["UNDO", `${E}: Golf → Chess, Sat 9 Jan 2027`, "Undone: Golf → Chess, Sat 9 Jan 2027"]];
+  const wrong = lines.filter(([a, d, want]) => L(a, d) !== want).map(([a, d]) => d + " ⇒ " + L(a, d));
+  t("every kind of log line reads as plain words", !wrong.length, wrong.join(" · "));
+  t("another pupil's line is left out, even if the address only starts the same", L("OVERRIDE", "x" + E + " (SP1): — → Chess") === null && L("OVERRIDE", E + ".uk (SP1): — → Chess") === null && L("OVERRIDE_DATE", "Upload: 3 set, 0 cleared across 2 dates", "Year 9") === null);
+  t("a whole-year-group change is shown to that year only", L("OVERRIDE_DATE", "Bulk: Year 9 × 3 dates → Golf (39 overrides)", "Year 9") === "The whole of Year 9, 3 Saturdays: put on Golf" && L("OVERRIDE_DATE", "Bulk: Year 9 × 3 dates → Golf (39 overrides)", "Year 10") === null);
+  const mine = { ts: "2026-12-01T10:00:00.000Z", action: "OVERRIDE", detail: `${E} (SP1): — → Chess`, user: "Me" };
+  const ch = M({ log: [mine, { ts: "2026-12-03T10:00:00.000Z", action: "OVERRIDE", detail: `${E} (SP1): Chess → Golf`, user: "Me" }, { ts: "2026-12-04T10:00:00.000Z", action: "BACKUP", detail: E }] })
+    .pupilChanges(E, "", [{ ts: "2026-12-01T10:00:00+00:00", action: "OVERRIDE", detail: mine.detail, user_name: "Someone" }]);
+  t("the shared log and this browser's own are joined, once each, newest first", ch.length === 2 && ch[0].text.endsWith("Chess → Golf") && ch[1].who === "Someone", JSON.stringify(ch));
+  t("search finds by either name, either way round, and by email; one letter finds nobody", (() => { const q = M({ pupils: [{ forename: "Testina", pref: "Ann", surname: "Example", email: E }, { forename: "Bo", surname: "Other", email: "" }] }).findPupilsLike;
+    return q("ann ex").length === 1 && q("example testina".slice(0, 9)).length === 1 && q("ann@").length === 1 && !q("a").length && !q("bo o").length; })());
+  t("the log is asked only for this pupil and whole-year changes", has('sharedLogLoad("pupil",300,"*"+ne+"*"),sharedLogLoad("pupil",300,"Bulk:*")'));
+  t("Alloc History is gone, and nothing else writes to or clears its records but archiving", !has("renderAllocHistory") && !has("Save Results as History") && !has("Clear all allocation history"));
+  if (!BK) return;
+  // Real data: the page must agree with the timetable for every pupil on every date.
+  const R = M({ dates: BK.dates, acts: BK.acts, pupils: BK.pupils, fd: BK.formData, res: BK.allocRes, ovr: BK.allocOverrides, ado: BK.allocDateOverrides, att: BK.attendance, log: BK.activityLog });
+  let sat = 0, bad = 0, odd = 0; BK.pupils.filter(p => p.email).slice(0, 120).forEach(p => R.pupilYear(p.email).forEach(v => { sat += v.sats.length; if (v.choices.some(c => c.got) && !v.on.length) bad++; if (v.on.length && !v.how) odd++; }));
+  t("real data: nobody is told they got a choice they aren't on, and every place is explained", sat > 100 && !bad && !odd, [sat, bad, odd].join());
+}
+
 // ── summary ──────────────────────────────────────────────────────────────────
 (async () => {
   try { await p0Tests(); }
@@ -5124,6 +5199,8 @@ function v214Tests() {
   catch (e) { fail++; failures.push("v213 → the tests threw: " + e.message); console.log("  FAIL  the v213 tests threw — " + (e.stack || e)); }
   try { v214Tests(); }
   catch (e) { fail++; failures.push("v214 → the tests threw: " + e.message); console.log("  FAIL  the v214 tests threw — " + (e.stack || e)); }
+  try { v215Tests(); }
+  catch (e) { fail++; failures.push("v215 → the tests threw: " + e.message); console.log("  FAIL  the v215 tests threw — " + (e.stack || e)); }
   try { await v186Tests(); }
   catch (e) { fail++; failures.push("v186 → the tests threw: " + e.message); console.log("  FAIL  the v186 tests threw — " + (e.stack || e)); }
   try { await blockTests(); }

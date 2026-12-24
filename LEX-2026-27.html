@@ -13,7 +13,7 @@
 // banner on every screen. After a reload into a current copy the list is shown, not lost.
 (function(W){
   'use strict';
-  var V=214;                                    // = CURRENT_VERSION without the "v" (lex-tests checks)
+  var V=215;                                    // = CURRENT_VERSION without the "v" (lex-tests checks)
   var JKEY='lex12-blockedwrites',MAXJ=300;
   var AUDIT=/\/rest\/v1\/(lex_log|lex_signins)(\?|$)/;   // the database records the version, never refuses
   var NOISE=/-(presence|appversion|synctest)/;           // lex_data keys that are nobody's edits
@@ -734,6 +734,8 @@ label.field-label{font-size:11px;font-weight:500;color:var(--text2);display:bloc
 .job>div{flex:1;min-width:0;font-size:12px;line-height:1.5;color:var(--text2);}
 .job b{display:block;font-size:13px;color:var(--text);}
 .job .btn{flex:0 0 auto;}
+.linkish{background:none;border:0;padding:0;margin:0;font:inherit;color:inherit;text-align:left;cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px;}
+.linkish:hover{color:var(--accent);}
 @media(max-width:600px){
   .steps{gap:4px;}
   .step{flex-direction:column;gap:3px;padding:6px 2px;text-align:center;}
@@ -1281,7 +1283,7 @@ function buildExcelFilterPopup(opts){
 //   SYSTEM_YEAR_LABEL = "2026-27"
 //   PLANNING_YEAR_MODE = true  (shows yellow "Planning Year — not yet active" banner)
 //   LS_PREFIX = "lex12-"
-const CURRENT_VERSION = 'v214';
+const CURRENT_VERSION = 'v215';
 const DEBUG=false; // v121: gate verbose logs; console.error/warn stay live
 function dlog(){ if(DEBUG){ try{ console.log.apply(console,arguments); }catch(_){} } }
 // ── Admin allow-list (v109) ───────────────────────────────
@@ -2408,12 +2410,13 @@ async function _flushSharedLog(){
   finally{_logFlushing=false;}
 }
 // The newest entries for this year's system. kind: all | runs | restores | overrides | sync.
-async function sharedLogLoad(kind,limit){
+// v215: like = only entries whose detail matches, * for anything.
+async function sharedLogLoad(kind,limit,like){
   if(!supaClient)return {error:"No cloud connection."};
   const f={runs:"&action=in.(ALLOCATION_RUN,ALLOCATION_NOT_RUN,SNAPSHOT)",restores:"&action=in.(RESTORE,RESTORE_SAVED,RESTORE_LOST,BACKUP,CLOUD_SNAPSHOT,CLOUD_SNAPSHOT_FAILED)",
-    overrides:"&action=like.OVERRIDE*",sync:"&action=in.(SYNC_CONFLICT,RESTORE_LOST,SAVE_BLOCKED)"}[kind]||"";
+    overrides:"&action=like.OVERRIDE*",pupil:"&action=in.(OVERRIDE,OVERRIDE_DATE,OVERRIDE_REASON,UNDO)",sync:"&action=in.(SYNC_CONFLICT,RESTORE_LOST,SAVE_BLOCKED)"}[kind]||"";
   try{
-    const res=await fetch(`${supaClient.url}/rest/v1/lex_log?select=ts,logged_at,action,detail,user_email,user_name,device_id,device,app_version&pfx=eq.${encodeURIComponent(PFX)}${f}&order=ts.desc&limit=${limit||300}`,
+    const res=await fetch(`${supaClient.url}/rest/v1/lex_log?select=ts,logged_at,action,detail,user_email,user_name,device_id,device,app_version&pfx=eq.${encodeURIComponent(PFX)}${f}${like?"&detail=ilike."+encodeURIComponent(like):""}&order=ts.desc&limit=${limit||300}`,
       {headers:{"apikey":supaClient.key,"Authorization":"Bearer "+supaClient.key,"Accept":"application/json"}});
     if(!res.ok){const t=await res.text().catch(()=>"");return {error:(res.status===404||/42P01|does not exist|schema cache/i.test(t))?"missing":"HTTP "+res.status+" "+t.slice(0,160)};}
     const rows=await res.json();return Array.isArray(rows)?{rows}:{error:"unexpected reply"};
@@ -7711,7 +7714,7 @@ function openMovePupil(email){
       box.appendChild(lbl("mp-who","Pupil"));
       const hits=h("div",{style:{marginTop:"6px"}});
       const find=q=>{hits.innerHTML="";q=q.trim().toLowerCase();if(q.length<2)return;
-        const all=pupils.filter(x=>x.email&&[(x.pref||x.forename||"")+" "+(x.surname||""),(x.forename||"")+" "+(x.surname||""),(x.surname||"")+" "+(x.pref||x.forename||""),x.email].some(s=>s.toLowerCase().includes(q))).sort(cmpPupilYgSurnameRaw);
+        const all=findPupilsLike(q);
         all.slice(0,8).forEach(x=>hits.appendChild(h("button",{className:"btn btn-ghost",style:{display:"block",width:"100%",textAlign:"left",marginBottom:"4px"},
           onClick:()=>{st.ne=normEmail(x.email);st.ticks={};st.done="";draw("mp-when");}},(x.pref||x.forename||"")+" "+(x.surname||"")+" ("+(x.yg||"no year")+(x.house?", "+normaliseHouse(x.house):"")+")")));
         hits.appendChild(h("div",{style:{fontSize:"12px",color:"var(--text2)"},role:"status"},all.length?(all.length>8?"and "+(all.length-8)+" more: keep typing":""):"No pupil found"));};
@@ -7722,7 +7725,8 @@ function openMovePupil(email){
     }
     box.appendChild(h("div",{style:{margin:"10px 0 0",fontSize:"14px"}},h("b",null,(p.pref||p.forename||"")+" "+(p.surname||"")),
       " ("+(p.yg||"no year")+(p.house?", "+normaliseHouse(p.house):"")+") ",
-      h("button",{className:"btn btn-ghost btn-xs",onClick:()=>{st.ne="";st.done="";st.ticks={};draw();}},"Choose someone else")));
+      h("button",{className:"btn btn-ghost btn-xs",onClick:()=>{st.ne="";st.done="";st.ticks={};draw();}},"Choose someone else")," ",
+      h("button",{className:"btn btn-ghost btn-xs",onClick:()=>{close();_goPupil(st.ne);}},"Their year so far")));
     // 2. When
     const when=h("select",{id:"mp-when",style:wide,onChange:e=>{st.scope=e.target.value;st.ticks={};st.done="";draw("mp-when");}},h("option",{value:""},"Choose…"));
     const ahead=sortedDateIndices().filter(di=>_moveDates({di}).length),halves=[...new Set(ahead.map(di=>dates[di].half||"S1"))];
@@ -7789,8 +7793,8 @@ function renderAlloc(el){
 
   // v212: the five jobs in the order they are done, then the pages that aren't a step. The ids are
   // the old ones ("paste", "results"…), so links from other pages still work.
-  const allocSubTabs=["regs","downloads","report","history"];
-  const allocSubLabels={"regs":"📝 Registers","downloads":"⬇ Downloads","report":"🔍 Allocation Report","history":"📜 Alloc History"};
+  const allocSubTabs=["regs","downloads","pupil","report"];
+  const allocSubLabels={"regs":"📝 Registers","downloads":"⬇ Downloads","report":"🔍 Allocation Report","pupil":"👤 One pupil"};
   if(!window._allocSub)window._allocSub="results";
   if(!window._allocScrollY)window._allocScrollY={};
   const _notes=allocStepNotes();
@@ -7819,7 +7823,7 @@ function renderAlloc(el){
     else if(window._allocSub==="check") renderAllocCheck(content);
     else if(window._allocSub==="tell") renderAllocTell(content);
     else if(window._allocSub==="downloads") renderAllocDownloads(content);
-    else if(window._allocSub==="history") renderAllocHistory(content);
+    else if(window._allocSub==="pupil") renderPupilPage(content);
     else if(window._allocSub==="run") renderAllocRun(content);
     else if(window._allocSub==="report") renderAllocReport(content); // v162
     else if(window._allocSub==="results") renderAllocResults(content);
@@ -8833,42 +8837,135 @@ function renderSubGroupSplitter(el){
   el.appendChild(boCard);
 }
 
-function renderAllocHistory(el){
-  el.appendChild(h("div",{className:"card card-pad mb-16"},
-    h("label",{className:"field-label"},"Paste Previous Allocation History"),
-    h("p",{style:{fontSize:"11px",color:"var(--text3)",marginBottom:"8px"}},"Format: Email, Activity, Half-Term (e.g. Autumn 1), Choice Index (0=1st, 1=2nd, 2=3rd). Kept for the record: since v167 the allocation engine uses this academic year's allocations only, not this history."),
-    (()=>{
-      const ta=h("textarea",{rows:5,placeholder:"jsmith@clayesmore.com\tBake-Off\tAutumn 1\t0\nabrown@clayesmore.com\tCricket\tAutumn 1\t1",style:{marginBottom:"8px"}});
-      const wrap=h("div",null,ta,h("div",{className:"flex"},
-        h("button",{className:"btn btn-primary",onClick:()=>{
-          const lines=ta.value.trim().split("\n").filter(l=>l.trim());
-          const sep=lines[0]&&lines[0].includes("\t")?"\t":",";
-          let count=0;
-          lines.forEach(l=>{const c=l.split(sep).map(x=>x.trim());if(c.length>=3){allocHistory.push({email:(c[0]||"").toLowerCase(),activity:c[1]||"",halfTerm:c[2]||"",choiceIndex:parseInt(c[3],10)||0});count++;}});
-          saveAll();toast(count+" history records added");
-          const main=document.querySelector(".main");if(main){main.innerHTML="";renderAlloc(main);}
-        }},"Add History"),
-        h("button",{className:"btn btn-ghost",onClick:()=>{if(!confirm("Clear all allocation history?"))return;allocHistory=[];saveAll();
-          const main=document.querySelector(".main");if(main){main.innerHTML="";renderAlloc(main);}
-        }},"Clear All"),
-        h("span",{style:{fontSize:"11px",color:"var(--text3)"}},allocHistory.length+" records loaded")
-      ));
-      return wrap;
-    })()
-  ));
-  if(allocHistory.length>0){
-    const card=h("div",{className:"card mb-16"});
-    card.appendChild(h("div",{className:"card-header"},h("span",{className:"card-title"},"Loaded History ("+allocHistory.length+" records)")));
-    const tw=h("div",{style:{maxHeight:"250px",overflow:"auto"}});
-    const t=h("table",null);
-    t.appendChild(h("thead",null,h("tr",null,...["Email","Activity","Half-Term","Choice"].map(x=>h("th",null,x)))));
-    const tb=h("tbody",null);
-    allocHistory.slice(0,50).forEach(r=>{
-      tb.appendChild(h("tr",null,h("td",null,r.email),h("td",null,r.activity),h("td",null,r.halfTerm),
-        h("td",null,h("span",{className:"badge "+(r.choiceIndex===0?"badge-green":"badge-amber")},r.choiceIndex===0?"1st":r.choiceIndex===1?"2nd":"3rd"))));
-    });
-    t.appendChild(tb);tw.appendChild(t);card.appendChild(tw);el.appendChild(card);
-  }
+// ── v215: one pupil, all year ───────────────────────────────────────────────
+// Took the place of Alloc History, a pasted list that matched no current pupil (its columns had
+// shifted on the way in). Everything here is read from the records LEX already keeps: the results,
+// which hold the choices each run used, one-off entries, registers and the shared log.
+function findPupilsLike(q){
+  q=String(q||"").trim().toLowerCase();if(q.length<2)return [];
+  return pupils.filter(x=>x.email&&[(x.pref||x.forename||"")+" "+(x.surname||""),(x.forename||"")+" "+(x.surname||""),(x.surname||"")+" "+(x.pref||x.forename||""),x.email].some(s=>s.toLowerCase().includes(q))).sort(cmpPupilYgSurnameRaw);
+}
+function _goPupil(ne){window._pupilPage=normEmail(ne);_goAlloc("pupil");}
+// A pupil's name that opens their page.
+function _pupilLink(ne,text){return h("button",{type:"button",className:"linkish",title:"Everything about this pupil's activities",onClick:e=>{e.stopPropagation();_goPupil(ne);}},text||_arName(ne));}
+// Why a choice wasn't given, from what the run recorded (whyNot), in plain words.
+function _whyNotText(w){
+  if(!w)return "";
+  if(w.reason==="full")return "Full"+(w.detail?" ("+String(w.detail).replace("/"," of ")+")":"")+" by the time they were placed";
+  if(w.reason==="not running")return "Didn't run that half-term";
+  if(w.reason==="not found")return "Not the name of an activity";
+  if(/^repeat/.test(w.reason))return "They had done it earlier this year, and first-timers went first";
+  return w.reason+(w.detail?" "+w.detail:"");
+}
+// One entry per half-term with dates: what they chose, how they were placed, and each Saturday.
+function pupilYear(email){
+  const ne=normEmail(email),eng=buildEngMap(),fd=(formData||[]).find(f=>normEmail(f.email)===ne),live=_formHalves();
+  return halvesInOrder().map(half=>{
+    const row=(allocRes||[]).find(r=>r&&r.half===half&&normEmail(r.email)===ne)||null;
+    // The responses held now are this term's. Earlier terms' choices are kept on their result rows.
+    const from=live.includes(half)?fd||row:row,k=_halfOverrideKey(half,ne),ovr=k==null?"":allocOverrides[half.toLowerCase()][k];
+    const sats=sortedDateIndices().filter(di=>(dates[di].half||"S1")===half).map(di=>{
+      const own=allocDateOverrides[di+"|"+ne],act=getEffectiveAllocOnDate(ne,di,eng)||"",past=_diHasHappened(di);
+      return {di,act,past,oneOff:own!==undefined,mark:past?allocRegisterSaysOnDate(ne,di):null};});
+    const on=[...new Set(sats.map(s=>s.act).filter(Boolean))],why=(row&&row.whyNot)||[];
+    const named=[],choices=_choicesFor(from,half).map(raw=>{
+      if(!raw)return null;
+      const act=_resolveChoice(raw),name=act||_stripChargeSuffix(raw),again=named.indexOf(name);named.push(name);
+      if(again>=0)return {name,got:false,note:"The same choice again"};
+      const got=act?on.find(v=>v===act)||on.find(v=>_relatedAct(v,act)):"";
+      return {name,got:!!got,note:got?(got===act?"Got it":"Got it, as "+got):_whyNotText(why.find(w=>w.act===act||w.act===raw))};
+    }).filter(Boolean);
+    let how="";
+    if(ovr){const y=allocOverrideReason(half,ne);how=(ovr==="__UNASSIGNED__"?"Taken off by hand for the half-term":"Put on "+ovr+" by hand for the half-term")+(y?" ("+OVR_REASONS[y].label.toLowerCase()+")":"")+".";}
+    else if(row&&row.alloc&&row.st==="CENTRAL")how=_isOutOfSchool(row.alloc)?"Out of school every Saturday.":"Every Saturday was set for them"+(choices.length?", so the run didn't use their choices.":".");
+    else if(row&&row.alloc&&row.lvl)how="The run gave them "+row.alloc+", their "+["1st","2nd","3rd"][row.lvl-1]+" choice.";
+    else if(row&&row.alloc)how="They kept "+row.alloc+" from an earlier run.";
+    else if(row&&row.st==="UNMATCHED")how="The run had no place for them in any of their choices.";
+    else if(sats.some(s=>s.oneOff))how="Set Saturday by Saturday.";
+    else if(choices.length)how="Not placed yet.";
+    if(row&&row.alloc&&!ovr&&row.st!=="CENTRAL"&&!on.some(v=>_relatedAct(v,row.alloc)))how+=" Changes since then took them off it on every Saturday.";
+    const missed=(row&&row.missedHalves)||[];
+    if(missed.length&&!ovr&&row.st!=="CENTRAL")how+=" They were placed early because they missed their first choice in "+missed.map(halfLabel).join(" and ")+".";
+    return {half,choices,how,sats,on,past:sats.every(s=>s.past),any:!!(choices.length||how||on.length||sats.some(s=>s.oneOff||s.mark))};
+  });
+}
+// A log line about one pupil, in plain words, or null if it is about someone else.
+function pupilLogLine(r,ne,yg){
+  const d=String(r.detail||""),date=s=>s.replace(/^Sat /,""),val=s=>{s=String(s).trim();return s==="__UNASSIGNED__"||s==="—"||s==="cleared"?"no activity":s;};
+  const hl=c=>halfLabel(halvesInOrder().find(x=>x.toLowerCase()===c.toLowerCase())||c);
+  if(yg){const b=d.match(/^Bulk: (.+?) × (\d+) dates? → (.+) \(\d+ overrides\)$/);
+    if(b)return b[1]===yg?"The whole of "+yg+", "+b[2]+" Saturday"+(b[2]==="1"?"":"s")+": "+(b[3]==="CLEARED"?"one-off entries cleared":"put on "+b[3]):null;}
+  if(!d.toLowerCase().split(/[\s|:(),;]+/).includes(ne))return null;
+  let m;
+  if(r.action==="UNDO")return "Undone: "+d.slice(d.indexOf(": ")+2);
+  if((m=d.match(/^(\d+)\|\S+: (.*) → (.*)$/)))return (dates[m[1]]?date(dates[m[1]].label||dates[m[1]].full):"One Saturday")+": "+(m[3].trim()==="cleared"?"one-off entry cleared (was "+val(m[2])+")":val(m[2])+" → "+val(m[3]));
+  if((m=d.match(/^\S+: → (.*?) \(Move a pupil: (.*)\)$/)))return "Moved to "+m[1]+": "+m[2];
+  if((m=d.match(/^\S+ \((\w+(?: \w+)?)\): (.*?) \(Move a pupil: (.*)\)$/)))return hl(m[1])+", moved to "+val(m[2].split(" → ").pop())+": "+m[3];
+  if(r.action==="OVERRIDE_REASON"&&(m=d.match(/^\S+ \((\w+(?: \w+)?)\): (.*) — (.*)$/)))return hl(m[1])+", reason given for "+m[2]+": "+m[3].toLowerCase();
+  if((m=d.match(/^\S+ \((\w+(?: \w+)?)\): (.*) → (.*)$/)))return hl(m[1])+", the half-term: "+(/^cleared/.test(m[3])?"override taken off (was "+val(m[2])+")":(m[2].trim()==="—"?"":val(m[2])+" → ")+(m[2].trim()==="—"?"put on ":"")+val(m[3]));
+  if((m=d.match(/^Per-date move made a half-term override: \S+ (.*)$/)))return "One-off entries made into a half-term move: "+m[1];
+  return d.replace(/^\S+[:\s]+/,"");
+}
+// Theirs, newest first, from the shared log and this browser's own (for anything not sent up yet).
+function pupilChanges(ne,yg,cloud){
+  const seen=new Set(),out=[];
+  (cloud||[]).concat((activityLog||[]).filter(r=>/^(OVERRIDE|UNDO)/.test(r.action))).forEach(r=>{
+    const k=Date.parse(r.ts)+"|"+r.detail;if(seen.has(k))return;seen.add(k);
+    const text=pupilLogLine(r,ne,yg);if(text)out.push({ts:r.ts,text,who:r.user_name||r.user_email||r.user||""});});
+  return out.sort((a,b)=>Date.parse(b.ts)-Date.parse(a.ts));
+}
+function renderPupilPage(el){
+  const redraw=()=>{el.innerHTML="";renderPupilPage(el);};
+  const ne=window._pupilPage||"",p=ne?findPupilByEmail(ne):null;
+  const find=h("div",{className:"card card-pad mb-16"}),hits=h("div",null);
+  const show=q=>{hits.innerHTML="";if(q.trim().length<2)return;const all=findPupilsLike(q);
+    all.slice(0,8).forEach(x=>hits.appendChild(h("button",{className:"btn btn-ghost",style:{display:"block",width:"100%",textAlign:"left",marginTop:"4px"},
+      onClick:()=>{window._pupilPage=normEmail(x.email);redraw();}},(x.pref||x.forename||"")+" "+(x.surname||"")+" ("+(x.yg||"no year")+(x.house?", "+normaliseHouse(x.house):"")+")")));
+    hits.appendChild(h("div",{role:"status",style:{fontSize:"12px",color:"var(--text2)",marginTop:"4px"}},all.length?(all.length>8?"and "+(all.length-8)+" more: keep typing":""):"No pupil found"));};
+  find.appendChild(h("label",{"for":"pupil-find",style:{display:"block",fontWeight:600,fontSize:"13px",marginBottom:"6px"}},p?"Find someone else":"Find a pupil"));
+  find.appendChild(h("input",{id:"pupil-find",type:"search",autocomplete:"off",placeholder:"Type part of a name…",style:{width:"100%",maxWidth:"420px",fontSize:"16px",padding:"8px"},onInput:e=>show(e.target.value)}));
+  find.appendChild(hits);
+  if(!p){find.appendChild(h("p",{style:{fontSize:"12px",color:"var(--text2)",margin:"8px 0 0",lineHeight:1.5}},"See what they chose, what they got and why, every Saturday, and who changed what. Names on Results open this page too."));el.appendChild(find);return;}
+  el.appendChild(find);
+  const card=h("div",{className:"card card-pad mb-16",id:"pupil-page"});el.appendChild(card);
+  card.appendChild(h("div",{className:"flex",style:{gap:"10px",justifyContent:"space-between",alignItems:"flex-start"}},
+    h("div",null,h("h3",{style:{margin:0,fontSize:"17px"}},_arName(ne)),
+      h("div",{style:{fontSize:"12px",color:"var(--text2)",marginTop:"2px"}},[p.yg||"No year group",p.house?normaliseHouse(p.house):"",p.tutor?"Tutor "+p.tutor:""].filter(Boolean).join(" · "))),
+    h("button",{className:"btn btn-primary btn-sm",onClick:()=>openMovePupil(ne)},"Move this pupil")));
+  const halfCard=x=>{
+    const c=h("div",{className:"card card-pad mb-16","data-half":x.half});
+    c.appendChild(h("h4",{style:{margin:"0 0 6px",fontSize:"14px"}},halfLabel(x.half)));
+    if(x.how)c.appendChild(h("div",{style:{fontSize:"13px",lineHeight:1.5,marginBottom:"8px"}},x.how));
+    if(x.choices.length)c.appendChild(h("ol",{style:{margin:"0 0 10px",paddingLeft:"22px",fontSize:"13px",lineHeight:1.7}},...x.choices.map(ch=>
+      h("li",null,h(ch.got?"b":"span",null,ch.name),ch.note?h("span",{style:{color:ch.got?"var(--green)":"var(--text2)"}}," · "+ch.note):null))));
+    else c.appendChild(h("div",{style:{fontSize:"12px",color:"var(--text2)",marginBottom:"8px"}},"No choices recorded."));
+    x.sats.forEach(s=>{const m=s.mark,pm=m&&[m.a,m.b].filter(Boolean),mk=!m?"":m.a&&m.b&&m.a!==m.b?"P1 "+attLabel(m.a)+", P4 "+attLabel(m.b):attLabel(pm[0]);
+      c.appendChild(h("div",{style:{display:"flex",gap:"10px",padding:"5px 0",borderTop:"1px solid var(--border)",fontSize:"13px",alignItems:"baseline"}},
+        h("span",{style:{minWidth:"88px",color:"var(--text2)"}},(dates[s.di].label||dates[s.di].full).replace(/^Sat /,"")),
+        h("span",{style:{flex:1,minWidth:0}},h("b",{style:{fontWeight:600,color:s.act?"":s.past?"var(--text2)":"var(--red)"}},s.act||"No activity"),
+          s.oneOff?h("span",{style:{color:"var(--purple)",fontSize:"12px"}}," · set for this Saturday"):null,
+          mk?h("span",{style:{color:"var(--text2)",fontSize:"12px"}}," · register: "+mk+(m.act!==s.act&&!_relatedAct(m.act,s.act)?", under "+m.act:"")):null)));});
+    return c;};
+  const yr=pupilYear(ne),ahead=yr.filter(x=>!x.past&&x.any),gone=yr.filter(x=>x.past&&x.any),none=yr.filter(x=>!x.past&&!x.any);
+  ahead.forEach(x=>el.appendChild(halfCard(x)));
+  if(none.length)el.appendChild(h("p",{style:{fontSize:"12px",color:"var(--text2)",margin:"0 0 16px"}},"Nothing yet for "+none.map(x=>halfLabel(x.half)).join(" or ")+"."));
+  if(gone.length){el.appendChild(h("h3",{style:{fontSize:"14px",margin:"4px 0 8px"}},"Earlier this year"));gone.forEach(x=>el.appendChild(halfCard(x)));}
+  // Who changed what
+  const lc=h("div",{className:"card card-pad mb-16",id:"pupil-changes"});el.appendChild(lc);
+  const draw=(rows,note)=>{
+    lc.innerHTML="";lc.appendChild(h("h3",{style:{margin:"0 0 6px",fontSize:"14px"}},"Changes made by hand"));
+    const l=pupilChanges(ne,p.yg,rows);
+    l.forEach(x=>{const d=new Date(x.ts);lc.appendChild(h("div",{style:{padding:"6px 0",borderTop:"1px solid var(--border)",fontSize:"13px",lineHeight:1.5}},x.text,
+      h("div",{style:{fontSize:"12px",color:"var(--text2)"}},d.toLocaleDateString("en-GB",{day:"numeric",month:"short",year:"numeric"})+", "+String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0")+(x.who?" · "+x.who:""))));});
+    if(!l.length&&!/^Looking/.test(note))lc.appendChild(h("div",{style:{fontSize:"13px",color:"var(--text2)"}},"None recorded."));
+    lc.appendChild(h("p",{role:"status",style:{fontSize:"12px",color:"var(--text2)",margin:"8px 0 0",lineHeight:1.5}},note));};
+  const tail="Uploads and allocation runs are logged as a whole, not pupil by pupil, so they aren't listed.";
+  const held=window._pupilLog&&window._pupilLog.ne===ne?window._pupilLog.rows:null;   // what was fetched last time, while it is fetched again
+  draw(held,held?tail:"Looking in the shared log…");
+  Promise.all([sharedLogLoad("pupil",300,"*"+ne+"*"),sharedLogLoad("pupil",300,"Bulk:*")]).then(rs=>{
+    if(!lc.isConnected)return;
+    const bad=rs.some(r=>r.error);if(!bad)window._pupilLog={ne,rows:rs[0].rows.concat(rs[1].rows)};
+    draw(bad?held:window._pupilLog.rows,bad?"The shared log can't be reached, so this shows only changes made in this browser. "+tail:tail);});
 }
 
 // v206: the list shown before "Re-allocate everyone" does anything.
@@ -8910,11 +9007,8 @@ function renderAllocRun(el){
   explCard.appendChild(rules);
   el.appendChild(explCard);
 
-  // History status
   // v167: the engine no longer reads allocHistory — fairness is this year only (allocPriorHalves).
-  // The stored records are left alone; the import on the live system matched no current pupil.
-  el.appendChild(h("div",{className:"alert alert-info mb-12"},"Fairness uses this academic year only, from each pupil's actual allocations. Alloc History ("+
-    allocHistory.length+" record"+(allocHistory.length===1?"":"s")+") is kept but not used by the engine."));
+  // v215: its page is gone. The stored records stay in the data and in backups, untouched.
 
   // Date-activity mismatch note
   el.appendChild(h("div",{className:"alert alert-info mb-12",style:{fontSize:"11px"}},
@@ -8942,22 +9036,6 @@ function renderAllocRun(el){
     // After renderAlloc has put the old scroll position back, or it would undo this.
     requestAnimationFrame(()=>requestAnimationFrame(()=>{const pc=document.getElementById("realloc-preview");if(pc)pc.scrollIntoView({block:"center"});}));
   }},"Re-allocate everyone…"));
-  if(allocRes&&allocRes.length>0){
-    controls.appendChild(h("button",{className:"btn btn-primary",onClick:()=>{
-      let count=0;
-      allocRes.filter(r=>r.alloc&&!r.isOverride).forEach(r=>{
-        // v65: was r.halfLabel(half) — undefined method + out-of-scope var; the button
-        // threw on first row and never saved. Use halfLabel(r.half); store raw half too
-        // (engine reads it) and dedupe so repeat clicks don't multiply fairness history.
-        const dup=allocHistory.find(x=>normEmail(x.email)===normEmail(r.email)&&x.half===r.half&&((x.activity||x.alloc)===r.alloc));
-        if(dup)return;
-        allocHistory.push({email:r.email,activity:r.alloc,half:r.half,halfTerm:halfLabel(r.half),choiceIndex:(r.lvl||1)-1});
-        count++;
-      });
-      saveAll();toast(count+" records saved to allocation history (kept for the record — not used by the engine since v167)");
-      const main=document.querySelector(".main");if(main){main.innerHTML="";renderAlloc(main);}
-    }},"💾 Save Results as History"));
-  }
   // v206: "Clear Results" is gone. It emptied the places at one click, unasked, and the next run
   // would then have placed everyone afresh. "Re-allocate everyone" does that job, with a list first.
   el.appendChild(controls);
@@ -9505,7 +9583,7 @@ function renderAllocResults(el){
       }
       return wrap;
     }
-    rb.appendChild(h("tr",null,h("td",{style:{fontWeight:600,fontSize:"12px"}},r.surname||"—"),h("td",{style:{fontSize:"12px"}},r.forename||"—"),
+    rb.appendChild(h("tr",null,h("td",{style:{fontWeight:600,fontSize:"12px"}},r.surname?_pupilLink(r.ne,r.surname):"—"),h("td",{style:{fontSize:"12px"}},r.forename||"—"),
       h("td",{style:{fontFamily:"var(--mono)",fontSize:"9px",color:"var(--text3)"}},r.email),h("td",null,displayYg(r.yearGroup)||"—"),h("td",null,r.house||"—"),
       h("td",{style:cs(r.s1c1,r.s1Act)},r.s1c1||"—"),h("td",{style:cs(r.s1c2,r.s1Act)},r.s1c2||"—"),h("td",{style:cs(r.s1c3,r.s1Act)},r.s1c3||"—"),allocCell(_h1(),r.s1Kind,r.s1Detail,s1Acts,r.s1Act),
       h("td",{style:cs(r.s2c1,r.s2Act)},r.s2c1||"—"),h("td",{style:cs(r.s2c2,r.s2Act)},r.s2c2||"—"),h("td",{style:cs(r.s2c3,r.s2Act)},r.s2c3||"—"),allocCell(_h2(),r.s2Kind,r.s2Detail,s2Acts,r.s2Act),consentCell));
@@ -9766,7 +9844,7 @@ function renderResultsByDate(el){
   rows.forEach(r=>{
     const tr=h("tr",null);
     const nameTd=h("td",{className:"sticky-l",style:{fontWeight:600,fontSize:"11px",padding:"4px 8px"}});
-    nameTd.appendChild(h("div",null,r.forename+" "+r.surname));
+    nameTd.appendChild(h("div",null,_pupilLink(r.ne,r.forename+" "+r.surname)));
     nameTd.appendChild(h("div",{style:{fontSize:"9px",color:"var(--text3)",fontFamily:"var(--mono)"}},r.email));
     tr.appendChild(nameTd);
     tr.appendChild(h("td",{style:{fontSize:"11px",textAlign:"center"}},displayYg(r.yearGroup)||"—"));
@@ -10013,7 +10091,7 @@ function renderWaitingLists(el){
     const emailTd=h("td",{style:{fontFamily:"var(--mono)",fontSize:"9px",color:"var(--accent)",cursor:"pointer",textDecoration:"underline dotted"},
       title:"Click to copy email",onClick:()=>navigator.clipboard.writeText(r.email).then(()=>toast("Email copied"))},r.email);
     tb.appendChild(h("tr",{style:{background:r.status==="UNMATCHED"?"var(--red-soft)":r.status==="SPECIAL"?"var(--purple-soft)":"transparent"}},
-      h("td",{style:{fontWeight:600}},r.surname||"—"),h("td",null,r.forename||"—"),
+      h("td",{style:{fontWeight:600}},r.surname?_pupilLink(r.email,r.surname):"—"),h("td",null,r.forename||"—"),
       emailTd,
       h("td",null,displayYg(r.yearGroup)||"—"),h("td",null,r.house||"—"),
       h("td",null,h("span",{style:{padding:"2px 6px",background:halfColorSoft(r.half),color:halfColor(r.half),borderRadius:"4px",fontSize:"10px",fontWeight:600}},r.half)),
@@ -20707,7 +20785,7 @@ function _onAutoUpdateView(){
   const aSub=window._allocSub||'results';
   return currentTab==='staff'||currentTab==='act'||currentTab==='overview'||
     currentTab==='notices'||currentTab==='ra'||currentTab==='checks'||
-    (currentTab==='alloc'&&(aSub==='regs'||aSub==='bydate'||aSub==='history'));
+    (currentTab==='alloc'&&(aSub==='regs'||aSub==='bydate'||aSub==='pupil'));
 }
 function _doSilentRerender(){
   // v131A: an immediate run supersedes any queued trailing run.
