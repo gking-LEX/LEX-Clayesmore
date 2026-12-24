@@ -13,7 +13,7 @@
 // banner on every screen. After a reload into a current copy the list is shown, not lost.
 (function(W){
   'use strict';
-  var V=215;                                    // = CURRENT_VERSION without the "v" (lex-tests checks)
+  var V=216;                                    // = CURRENT_VERSION without the "v" (lex-tests checks)
   var JKEY='lex12-blockedwrites',MAXJ=300;
   var AUDIT=/\/rest\/v1\/(lex_log|lex_signins)(\?|$)/;   // the database records the version, never refuses
   var NOISE=/-(presence|appversion|synctest)/;           // lex_data keys that are nobody's edits
@@ -734,6 +734,14 @@ label.field-label{font-size:11px;font-weight:500;color:var(--text2);display:bloc
 .job>div{flex:1;min-width:0;font-size:12px;line-height:1.5;color:var(--text2);}
 .job b{display:block;font-size:13px;color:var(--text);}
 .job .btn{flex:0 0 auto;}
+.job h4{margin:0;}
+.todo-btns{display:flex;gap:6px;flex:0 0 auto !important;flex-wrap:wrap;}
+.todo-rows{flex:1 0 100%;font-size:12px;}
+.todo-rows summary{cursor:pointer;color:var(--accent);padding:2px 0;}
+.todo-row{display:flex;gap:10px;align-items:center;padding:5px 0 5px 12px;border-top:1px solid var(--border);line-height:1.5;}
+.todo-row>div{flex:1;min-width:0;color:var(--text);}
+.todo-row span{color:var(--text2);}
+@media (max-width:640px){.job:has(.todo-btns)>div:first-child{flex-basis:100%;}}
 .linkish{background:none;border:0;padding:0;margin:0;font:inherit;color:inherit;text-align:left;cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px;}
 .linkish:hover{color:var(--accent);}
 @media(max-width:600px){
@@ -1283,7 +1291,7 @@ function buildExcelFilterPopup(opts){
 //   SYSTEM_YEAR_LABEL = "2026-27"
 //   PLANNING_YEAR_MODE = true  (shows yellow "Planning Year — not yet active" banner)
 //   LS_PREFIX = "lex12-"
-const CURRENT_VERSION = 'v215';
+const CURRENT_VERSION = 'v216';
 const DEBUG=false; // v121: gate verbose logs; console.error/warn stay live
 function dlog(){ if(DEBUG){ try{ console.log.apply(console,arguments); }catch(_){} } }
 // ── Admin allow-list (v109) ───────────────────────────────
@@ -6792,7 +6800,7 @@ function renderStaffCal(el){
   });
   const hr2=h("tr",null);
   _sortedDIs.forEach(di=>{ const d=dates[di];
-    const th2=h("th",{style:{minWidth:"128px",maxWidth:"150px",textAlign:"center",verticalAlign:"bottom",padding:"2px 4px",
+    const th2=h("th",{"data-di":String(di),style:{minWidth:"128px",maxWidth:"150px",textAlign:"center",verticalAlign:"bottom",padding:"2px 4px",
       borderLeft:_htBoundary.has(di)?"2px solid var(--border2)":""}},
       h("div",{style:{fontWeight:600,fontSize:"10px"}},d.label.replace("Sat ","")));
     if(d.note)th2.appendChild(h("div",{title:d.note,style:{fontSize:"8px",color:"var(--amber)",marginTop:"1px",cursor:"help"}},"\ud83d\udccc "+d.note.slice(0,12)+(d.note.length>12?"\u2026":"")));
@@ -7686,10 +7694,10 @@ function pupilMoveNotes(plan,counts){
   plan.move.forEach(r=>{const m=allocRegisterSaysOnDate(plan.ne,r.di);if(m)out.push("A register is already marked for "+lab(r)+", under "+m.act+". That mark stays there.");});
   return out;
 }
-function openMovePupil(email){
+function openMovePupil(email,scope,to){   // v216: scope ("h:Sp1" or "d:7") and activity, if already known
   document.querySelectorAll(".move-pupil-overlay").forEach(x=>x.remove());
   const back=document.activeElement;
-  const st={ne:email?normEmail(email):"",scope:"",to:"",ticks:{},done:"",undo:null};
+  const st={ne:email?normEmail(email):"",scope:scope||"",to:to||"",ticks:{},done:"",undo:null};
   const ov=h("div",{className:"move-pupil-overlay",style:{position:"fixed",top:"0",left:"0",right:"0",bottom:"0",zIndex:"1000",
     background:"rgba(0,0,0,.35)",display:"flex",alignItems:"flex-start",justifyContent:"center",padding:"4vh 8px",overflow:"auto"}});
   const box=h("div",{className:"card card-pad",role:"dialog","aria-modal":"true","aria-label":"Move a pupil",
@@ -7793,8 +7801,8 @@ function renderAlloc(el){
 
   // v212: the five jobs in the order they are done, then the pages that aren't a step. The ids are
   // the old ones ("paste", "results"…), so links from other pages still work.
-  const allocSubTabs=["regs","downloads","pupil","report"];
-  const allocSubLabels={"regs":"📝 Registers","downloads":"⬇ Downloads","report":"🔍 Allocation Report","pupil":"👤 One pupil"};
+  const allocSubTabs=["report","regs","downloads","pupil"],_todoN=allocTodoCount();
+  const allocSubLabels={"regs":"📝 Registers","downloads":"⬇ Downloads","report":"✅ To do"+(_todoN?" ("+_todoN+")":""),"pupil":"👤 One pupil"};
   if(!window._allocSub)window._allocSub="results";
   if(!window._allocScrollY)window._allocScrollY={};
   const _notes=allocStepNotes();
@@ -9701,9 +9709,12 @@ function renderResultsByDate(el){
   // Search bar
   // v143: year + term narrowing. Both are applied before the grid is built, which is
   // the whole point — the cost is rows x date columns.
-  const _bdYgCur=_ygQuickGet();
+  // v216: a link from the to-do list picks the year itself, for as long as its filter is on. The
+  // remembered button (Year 9 at first) used to win, so a Year 10 link opened an empty table.
+  if(window._bdLinkYg&&!window._bdSearch&&!Object.values(window._bdFilter).some(s=>s&&s.size>0))window._bdLinkYg="";
+  const _bdYgCur=window._bdLinkYg||_ygQuickGet();
   const _bdYgBar=buildYgQuickBar(rows,_bdYgCur,val=>{
-    _ygQuickSet(val);
+    _ygQuickSet(val);window._bdLinkYg="";
     const m=document.querySelector(".main");if(m){m.innerHTML="";renderAlloc(m);}
   });
   rows=applyYgQuick(rows,_bdYgCur);
@@ -10215,24 +10226,6 @@ function allocCountsOnDates(diList){
     if(v&&_countsOnDate(e2,di)){const k=di+"|"+v;counts[k]=(counts[k]||0)+1;}}));
   return counts;
 }
-// Pupils with nothing on an upcoming date of this term's half-terms, by year group, with
-// whether that year group recorded any choices for that half.
-function allocYearGroupGaps(todayYmd){
-  const halves=_formHalves();const engMap=buildEngMap();const today=todayYmd||_todayYmd();
-  const diList=sortedDateIndices().filter(di=>dates[di]&&halves.includes(dates[di].half||"")&&_pupilYmd(dates[di].full)>=today);
-  const out={};
-  pupils.forEach(p=>{
-    const e2=normEmail(p.email);if(!e2)return;const yg=p.yg||"Unknown year";
-    diList.forEach(di=>{if(getEffectiveAllocOnDate(e2,di,engMap))return;
-      const o=out[yg]||(out[yg]={yg,dates:{},pupils:new Set(),choices:{}});
-      o.dates[di]=(o.dates[di]||0)+1;o.pupils.add(e2);});
-  });
-  Object.values(out).forEach(o=>{
-    const ygEmails=new Set(pupils.filter(p=>(p.yg||"Unknown year")===o.yg).map(p=>normEmail(p.email)));
-    halves.forEach(hv=>{o.choices[hv]=formData.filter(f=>ygEmails.has(normEmail(f.email))&&_choicesFor(f,hv).some(Boolean)).length;});
-  });
-  return Object.values(out).sort((a,b)=>ygRank(a.yg)-ygRank(b.yg));
-}
 // Unmatched pupils, with related activities that have room on every date of the half.
 function allocUnmatchedHelp(){
   const out=[];const byHalf={};
@@ -10461,9 +10454,9 @@ function allocApplyConversions(list){
   return n;
 }
 function _arRenderConversions(el){
-  const all=allocConvertibleMoves();
+  const all=allocConvertibleMoves().filter(m=>m.dis.length);   // v216: once every Saturday has gone by there is nothing left to free
   if(!all.length)return;
-  const card=h("div",{className:"card card-pad mb-16"});el.appendChild(card);
+  const card=h("div",{className:"card card-pad mb-16",id:"todo-convert",style:{scrollMarginTop:"120px"}});el.appendChild(card);
   card.appendChild(h("div",{style:{fontWeight:700,fontSize:"14px",marginBottom:"4px"}},"Per-date moves that should be half-term overrides"));
   card.appendChild(h("p",{style:{fontSize:"11px",color:"var(--text2)",lineHeight:"1.6",marginBottom:"8px"}},
     "Each pupil below was moved on every date of the half-term. The engine can't see per-date changes, so on every re-run they "+
@@ -10635,143 +10628,119 @@ function allocUpcomingChecks(todayYmd){
   return out;
 }
 // Fix links for the checks.
-function _goResultsByDate(di,value){currentTab="alloc";window._allocSub="results";window._resultsSub="bydate";window._bdFilter={};window._bdSearch="";
+function _goResultsByDate(di,value,search){currentTab="alloc";window._allocSub="results";window._resultsSub="bydate";window._bdFilter={};window._bdSearch=search||"";
+  const t=dates[di]&&_termOfHalf(dates[di].half);if(t)_termQuickSet(t);   // v216: or the date may not be on show
+  const eng=buildEngMap(),yrs=[...new Set(pupils.filter(p=>value!=null?getEffectiveAllocOnDate(normEmail(p.email),di,eng)===value:search&&_arName(p.email)===search).map(p=>p.yg||""))];
+  window._bdLinkYg=yrs.length===1&&yrs[0]?yrs[0]:"__ALL__";
   if(value!=null)window._bdFilter["date_"+di]=new Set([value]);render();}
 function _goActivityRow(name){currentTab="admin";adminSub="activities";render();
   requestAnimationFrame(()=>{const inp=[...document.querySelectorAll('input[data-fkey$="|n"]')].find(i=>i.value===name);
     if(inp){inp.scrollIntoView({block:"center"});inp.focus();}});}
-function renderUpcomingChecks(el){
-  const r=allocUpcomingChecks();
-  const card=h("div",{className:"card card-pad mb-16"});el.appendChild(card);
-  // One line per date and name, not per pupil: the 27 Sept data had 255 entries in 7 groups.
-  const mg=new Map();r.missingAct.forEach(x=>{const k=x.di+"|"+x.value;const g=mg.get(k)||{di:x.di,value:x.value,why:x.why,emails:[]};
-    g.emails.push(x.email);mg.set(k,g);});
-  const missingGroups=[...mg.values()];
-  const total=Object.values(r).reduce((t,l)=>t+l.length,0)-r.missingAct.length+missingGroups.length;
-  card.appendChild(h("div",{style:{fontWeight:700,fontSize:"14px",marginBottom:"4px"}},"Before each Saturday"+(total?" — "+total+" to fix":" — nothing to fix")));
-  card.appendChild(h("div",{style:{fontSize:"11px",color:"var(--text3)",marginBottom:"6px"}},"Dates still to come, today included. Each item has a link to where it's fixed."));
-  const dl=di=>(dates[di]&&dates[di].label)||("date "+(di+1));
-  const sessL=s=>s==="A"?"P1":s==="B"?"P4":"all day";
-  const btn=(label,fn)=>h("button",{className:"btn btn-ghost btn-xs",style:{marginLeft:"6px"},onClick:fn},label+" →");
-  const section=(title,list,row)=>{
-    const d=h("details",Object.assign({style:{margin:"6px 0",borderLeft:"3px solid "+(list.length?"var(--amber)":"var(--green)"),padding:"4px 10px",background:"var(--surface2)",borderRadius:"4px"}},list.length?{open:""}:{}));
-    d.appendChild(h("summary",{style:{fontWeight:600,fontSize:"12px",cursor:list.length?"pointer":"default"}},title+" ("+list.length+")"));
-    const body=h("div",{style:{fontSize:"11px",lineHeight:"1.7",maxHeight:"240px",overflow:"auto"}});
-    list.forEach(x=>body.appendChild(row(x)));d.appendChild(body);card.appendChild(d);
-  };
-  section("Per-date entries naming an activity that doesn't exist or doesn't run that date",missingGroups,x=>h("div",null,
-    dl(x.di)+" · ",h("b",null,x.value)," — ",h("span",{title:x.emails.map(_arName).join(", "),style:{textDecoration:"underline dotted"}},
-    x.emails.length+" pupil"+(x.emails.length===1?"":"s"))," ("+x.why+")",btn("Results by Date",()=>_goResultsByDate(x.di,x.value))));
-  section("Pupils but no staff",r.unstaffed,x=>h("div",null,
-    dl(x.di)+" · "+sessL(x.sess)+" · ",h("b",null,x.name)," — "+x.pupils+" pupil"+(x.pupils===1?"":"s")+(x.acts.length>1||x.acts[0]!==x.name?" (from "+x.acts.join(", ")+")":""),
-    btn("Staff Calendar",()=>{currentTab="staff";render();})));
-  section("Staff on something with no pupils, or on a name no activity uses that date",r.idleStaff,x=>h("div",null,
-    dl(x.di)+" · "+sessL(x.sess)+" · ",h("b",null,x.code)," on “"+x.name+"” — "+x.why,btn("Staff Calendar",()=>{currentTab="staff";render();})));
-  section("Near-duplicate names in one session (they become separate registers)",r.nearDup,x=>h("div",null,
-    dl(x.di)+" · "+sessL(x.sess)+" · "+x.names.map(n=>"“"+n+"”").join(" vs ")+" — in "+x.acts.join(", "),btn("Activities",()=>_goActivityRow(x.acts[0]))));
-  section("Lead or staff codes not on the staff roster",r.badCodes,x=>h("div",null,
-    h("b",null,x.code)," · "+x.act+" · "+x.field+(x.dis.length?" ("+x.dis.map(dl).join(", ")+")":"")+(x.suggest?" — did you mean "+x.suggest+"?":""),
-    x.di==null?btn("Activities",()=>_goActivityRow(x.act)):btn("Staff Calendar",()=>{currentTab="staff";render();})));
-  section("Over capacity",r.overCap,x=>h("div",null,
-    dl(x.di)+" · ",h("b",null,x.act)," — "+x.n+" pupils, capacity "+x.cap,btn("Results by Date",()=>_goResultsByDate(x.di,x.act))));
-  section("Block timetable: set lists missing, or pupils with no set and no Supported Study",r.blockGaps,x=>h("div",null, // v174
-    dl(x.di)+(x.sess?" · "+sessL(x.sess):"")+" · ",h("b",null,x.act)," — ",
-    h("span",{title:(x.emails||[]).map(_arName).join(", ")},x.why),btn("Blocks",()=>{currentTab="admin";adminSub="blocks";render();})));
+// ── v216: the report as a to-do list ────────────────────────────────────────
+// It had one line per person per date (23 for six staffing slips on 23 December), listed half-terms
+// that were over, and left the reader to work out what to do. One entry is now one job, it goes away
+// when the job is done, and its buttons go to the place where that is.
+//   level 1 = a pupil, a register or a bill is wrong until it's done · 2 = worth tidying · 3 = for information
+//   rows    = the pupils it is about: {ne, note, move:[when, to]}, move being what "Move a pupil" opens with
+function allocTodo(todayYmd){
+  const out=[],up=allocUpcomingChecks(todayYmd),day=di=>((dates[di]&&(dates[di].label||dates[di].full))||"").replace(/^Sat /,"").replace(/ \d{4}$/,"");
+  const plural=(n,w)=>n+" "+w+(n===1?"":"s"),sessL=s=>s==="A"?"P1":s==="B"?"P4":"";
+  const add=(level,di,title,text,btns,rows)=>out.push({level,di,title,text,btns:btns||[],rows:rows||[]});
+  const group=(list,key)=>{const m=new Map();list.forEach(x=>{const k=key(x);(m.get(k)||m.set(k,[]).get(k)).push(x);});return [...m.values()];};
+  // "16 Jan (P1), 13 Mar (P1 and P4)"
+  const when=l=>{const a=group(l,x=>x.di).map(d=>{const s=[...new Set(d.map(x=>sessL(x.sess)).filter(Boolean))].sort();return day(d[0].di)+(s.length?" ("+s.join(" and ")+")":"");});
+    return a.length>5?a.slice(0,4).join(", ")+" and "+(a.length-4)+" more":a.join(", ");};
+  const at=x=>x.di==null?99999999:_pupilYmd(dates[x.di].full);
+  const staffCal=(di,code)=>["Staff Calendar",()=>_goStaffCal(di,code)];
+  // Three or more on the same dates are one job: 13 March had four Y12 groups, each in both sessions.
+  group(group(up.unstaffed,x=>x.name),l=>l.map(x=>x.di+x.sess).join()).forEach(g=>{
+    if(g.length>2){add(1,g[0][0].di,g.length+" activities have pupils and no staff",when(g[0])+": "+g.map(l=>l[0].name+" ("+Math.max(...l.map(x=>x.pupils))+")").join(", ")+".",[staffCal(g[0][0].di)]);return;}
+    g.forEach(l=>{const n=Math.max(...l.map(x=>x.pupils)),from=[...new Set(l.flatMap(x=>x.acts))].filter(a=>a!==l[0].name);
+    add(1,l[0].di,l[0].name+": "+plural(n,"pupil")+", no staff",when(l)+(from.length?". Part of "+from.join(", "):"")+".",[staffCal(l[0].di)]);});});
+  group(up.missingAct.slice().sort((a,b)=>at(a)-at(b)),x=>x.value+"|"+x.why).forEach(l=>{const a=l[0],gone=/no activity/.test(a.why);
+    add(1,a.di,plural(new Set(l.map(x=>x.email)).size,"pupil")+" down for “"+a.value+"”, which "+(gone?"isn't an activity in LEX":"doesn't run that day"),when(l)+". They have nowhere to go until it's changed.",
+      [["See who",()=>_goResultsByDate(a.di,a.value)]].concat(gone?[]:[["The activity's dates",()=>_goActivityRow(a.value)]]));});
+  group(up.overCap,x=>x.act).forEach(l=>add(1,l[0].di,l[0].act+": more pupils than its "+plural(l[0].cap,"place"),l.map(x=>day(x.di)+" has "+x.n).join(", ")+". Move someone, or raise the number of places.",
+    [["See who",()=>_goResultsByDate(l[0].di,l[0].act)],["Change the places",()=>_goActivityRow(l[0].act)]]));
+  group(up.blockGaps,x=>x.act+"|"+x.why).forEach(l=>add(1,l[0].di,l[0].act+": "+l[0].why,when(l)+".",[["Blocks",()=>{currentTab="admin";adminSub="blocks";render();}]],(l[0].emails||[]).map(e=>({ne:normEmail(e),note:""}))));
+  up.badCodes.forEach(x=>{const di=x.dis.length?x.dis[0]:null;add(1,di,"Staff code “"+x.code+"” isn't on the staff list",x.act+", "+x.field+(x.dis.length?" ("+x.dis.map(day).join(", ")+")":"")+"."+(x.suggest?" Probably "+x.suggest+".":""),
+    [di==null?["The activity",()=>_goActivityRow(x.act)]:staffCal(di)]);});
+  const live=_formHalves(),over=hv=>dates.every((d,di)=>!d||(d.half||"S1")!==hv||_diHasHappened(di,todayYmd));
+  // Choices made for a half-term that is already set for the whole year group
+  live.filter(hv=>!over(hv)).forEach(hv=>allocPrescribedChoiceScan(hv,formData).wrongYg.forEach(w=>add(1,null,w.yg+" chose for "+halfLabel(hv)+", but it is already set for them",
+    w.n+" of the "+w.withCh+" who chose have every "+halfLabel(hv)+" Saturday set. They probably meant another half-term.",[["Move their choices",()=>_goAlloc("check")]])));
+  // Pupils with nothing on a Saturday this term
+  const eng=buildEngMap(),dis=sortedDateIndices().filter(di=>dates[di]&&live.includes(dates[di].half||"S1")&&!_diHasHappened(di,todayYmd)),byYg=new Map();
+  const help=new Map(allocUnmatchedHelp().map(u=>[normEmail(u.email)+"|"+u.half,u])),fdOf=new Map((formData||[]).map(f=>[normEmail(f.email),f]));
+  if(dis.length)pupils.forEach(p=>{const ne=normEmail(p.email);if(!ne)return;const miss=dis.filter(di=>!getEffectiveAllocOnDate(ne,di,eng));if(!miss.length)return;
+    const yg=p.yg||"No year group";(byYg.get(yg)||byYg.set(yg,[]).get(yg)).push({ne,miss});});
+  ygSort([...byYg.keys()]).forEach(yg=>{const l=byYg.get(yg),size=pupils.filter(p=>(p.yg||"No year group")===yg).length,ds=dis.filter(di=>l.some(x=>x.miss.includes(di)));
+    const whole=l.length>=10&&l.length>=size*0.8;let unchosen=0;const notAsked=new Set();
+    // Nobody in the year has chosen for that half-term: they are placed by us, so it isn't theirs to do.
+    const asked=hv=>pupils.some(p=>(p.yg||"No year group")===yg&&_choicesFor(fdOf.get(normEmail(p.email)),hv).some(Boolean));
+    const rows=l.map(x=>{const hv=dates[x.miss[0]].half||"S1",inHalf=x.miss.filter(di=>(dates[di].half||"S1")===hv),u=help.get(x.ne+"|"+hv),chose=_choicesFor(fdOf.get(x.ne),hv).some(Boolean);
+      const theirs=!chose&&asked(hv);if(theirs)unchosen++;else if(!chose)notAsked.add(hv);
+      const s=u&&u.sugg.find(g=>g.dates===g.of)||(u&&u.sugg[0]),why=u?[...new Set(u.whyNot.map(w=>w.act+": "+_whyNotText(w).replace(/^[A-Z]/,c=>c.toLowerCase())))].join("; "):"";
+      return {ne:x.ne,note:x.miss.map(day).join(", ")+(theirs?" · hasn't chosen for "+halfLabel(hv):why?" · "+why:"")+(s?" · room in "+s.act:""),move:[inHalf.length>1?"h:"+hv:"d:"+x.miss[0],s?s.act:""]};});
+    add(1,ds[0],yg+": "+(whole?(l.length===size?"everyone has":l.length+" of "+size+" have"):plural(l.length,"pupil")+(l.length===1?" has":" have"))+" nothing on "+(ds.length===1?day(ds[0]):plural(ds.length,"Saturday")),
+      ((ds.length===1?"":ds.map(di=>day(di)+" ("+l.filter(x=>x.miss.includes(di)).length+")").join(", ")+". ")+(notAsked.size?"Nobody in "+yg+" chose for "+[...notAsked].map(halfLabel).join(" or ")+", so this is for you to set.":"")).trim(),
+      (whole?[["Whole Year Group",()=>_goAlloc("results","bulk")]]:[]).concat(unchosen&&!whole?[["Reminder emails",()=>_goNotices("nt-missing")]]:[]),rows);});
+  // Marks taken under a different activity from the one they are down for: bills read the allocation
+  let mm=[];try{mm=allocHistoryMismatches(todayYmd);}catch(e){console.error("register check failed",e);}
+  const mmRow=x=>({ne:x.ne,note:day(x.di)+" · register says "+x.markedOn+" ("+attLabel(x.a||x.b)+"), LEX has "+(x.allocatedTo||"nothing"),see:[x.di,_arName(x.ne)]});
+  const paid=mm.filter(x=>!x.benign&&x.paid),free=mm.filter(x=>!x.benign&&!x.paid),split=mm.filter(x=>x.benign);
+  if(paid.length)add(1,null,plural(paid.length,"register mark")+" under a different activity, where money is involved","Bills go by what LEX has them down for. Change that Saturday to what the register says; leave the register alone.",[],paid.map(mmRow));
+  // Worth tidying
+  group(up.idleStaff,x=>x.name+"|"+x.why).forEach(l=>{const c=[...new Set(l.map(x=>x.code))];
+    add(2,l[0].di,"Staff on “"+l[0].name+"”, but "+l[0].why.replace("this date","that day"),when(l)+": "+c.join(", ")+".",[staffCal(l[0].di,c.length===1?c[0]:"")]);});
+  group(up.nearDup,x=>x.names.slice().sort().join("|")).forEach(l=>add(2,l[0].di,"“"+l[0].names.join("” and “")+"” look like the same session","They make two registers. "+when(l)+", in "+[...new Set(l.flatMap(x=>x.acts))].join(", ")+".",[["The activity",()=>_goActivityRow(l[0].acts[0])]]));
+  // A place held for the half-term by someone doing something else every Saturday
+  const conv=allocConvertibleMoves().filter(m=>m.canConvert),can=new Set(conv.map(m=>m.ne+"|"+m.half)),held=conv.filter(m=>m.kind!=="related");
+  if(held.length)add(2,held[0].dis[0],plural(held.length,"pupil")+" hold"+(held.length===1?"s":"")+" a place they won't use","Every Saturday to come is set to something else, but the next run still counts them. Nobody's timetable changes.",[["Free the places",()=>{const c=document.getElementById("todo-convert");if(c)c.scrollIntoView({block:"start"});}]]);
+  const mask=allocMaskedPlacements().filter(m=>!over(m.half)&&!can.has(normEmail(m.email)+"|"+m.half)),stuck=mask.filter(m=>m.full&&m.kind!=="related");
+  const mRow=m=>({ne:normEmail(m.email),note:halfLabel(m.half)+": has a place on "+m.act+", but is down for "+[...new Set(m.values.map(v=>v==="__UNASSIGNED__"?"no activity":v))].join(", ")+(m.full?"":" on "+m.hidden.map(day).join(", ")),move:["h:"+m.half,""]});
+  if(stuck.length)add(2,null,plural(stuck.length,"pupil")+" hold"+(stuck.length===1?"s":"")+" a place, but every Saturday is set to something else","The next run still counts them in it. If the change is for good, move them for the half-term.",[],stuck.map(mRow));
+  // For information
+  const fam=mask.filter(m=>m.full&&m.kind==="related").length+conv.length-held.length,part=mask.filter(m=>!m.full);
+  if(fam)add(3,null,plural(fam,"pupil")+" moved to another group of the same activity","Expected if you split a group by hand, such as Bake-Off into Bake-Off K.");
+  if(part.length)add(3,null,plural(part.length,"pupil")+" away from their usual activity on some Saturdays","Usually a one-off: out of school, or a match.",[],part.map(m=>{const r=mRow(m);delete r.move;return r;}));
+  if(free.length)add(3,null,plural(free.length,"register mark")+" under a different activity, with no money involved","",[],free.map(mmRow));
+  if(split.length)add(3,null,plural(split.length,"mark")+" on one half of a split activity","Expected: the register is for the P1 or P4 session, and LEX has the pair.");
+  return out.map((x,i)=>[x,i]).sort((a,b)=>a[0].level-b[0].level||at(a[0])-at(b[0])||a[1]-b[1]).map(x=>x[0]);
+}
+function allocTodoCount(){try{return allocTodo().filter(x=>x.level<3).length;}catch(e){console.error("to-do list failed",e);return 0;}}
+// The Staff Calendar, on the right term, at that date, showing one member of staff if given.
+function _goStaffCal(di,code){
+  const t=dates[di]&&_termOfHalf(dates[di].half);if(t)staffCalTerm=t;
+  staffFilter=code||"";currentTab="staff";render();
+  requestAnimationFrame(()=>requestAnimationFrame(()=>{const c=document.querySelector('.main th[data-di="'+di+'"]');if(c){c.scrollIntoView({block:"nearest",inline:"center"});c.style.outline="2px solid var(--accent)";}}));
+}
+function renderAllocTodo(el){
+  const all=allocTodo(),todo=all.filter(x=>x.level<3),info=all.filter(x=>x.level===3);
+  const card=h("div",{className:"card card-pad mb-16",id:"alloc-todo"});el.appendChild(card);
+  card.appendChild(h("h3",{style:{margin:"0 0 4px",fontSize:"16px"}},todo.length?todo.length+" thing"+(todo.length===1?"":"s")+" to do":"✓ Nothing to do"));
+  card.appendChild(h("p",{style:{fontSize:"12px",color:"var(--text2)",margin:"0 0 8px",lineHeight:1.5}},todo.length?"Soonest first. Each one goes from the list once it's put right.":"No problems found on any Saturday to come."));
+  const rowEl=r=>h("div",{className:"todo-row"},h("div",null,_pupilLink(r.ne),_arYg(r.ne)?" (Y"+_arYg(r.ne).replace(/^Y(ear )?/i,"")+")":"",r.note?h("span",null," · "+r.note):null),
+    r.move?h("button",{className:"btn btn-ghost btn-xs","aria-label":"Move "+_arName(r.ne),onClick:()=>openMovePupil(r.ne,r.move[0],r.move[1])},"Move"):
+    r.see?h("button",{className:"btn btn-ghost btn-xs","aria-label":"See "+_arName(r.ne)+" on that Saturday",onClick:()=>_goResultsByDate(r.see[0],null,r.see[1])},"That Saturday"):null);
+  const item=x=>{
+    const d=h("div",{className:"job",style:{flexWrap:"wrap"}},h("div",null,h("b",null,x.title),x.text),h("div",{className:"todo-btns"},...x.btns.map(([l,go])=>h("button",{className:"btn btn-ghost btn-sm","aria-label":l+": "+x.title,onClick:go},l))));
+    if(x.rows.length){const open=(window._todoOpen||(window._todoOpen={}))[x.title],list=h("details",Object.assign({className:"todo-rows",onToggle:e=>{window._todoOpen[x.title]=e.target.open;}},open===true||(open===undefined&&x.rows.length<=5&&x.level<3)?{open:""}:{}),
+      h("summary",null,"Show "+(x.rows.length===1?"who":"all "+x.rows.length)),...x.rows.map(rowEl));d.appendChild(list);}
+    return d;};
+  [[1,"Needs doing"],[2,"Worth tidying"]].forEach(([lv,t])=>{const l=todo.filter(x=>x.level===lv);if(!l.length)return;
+    card.appendChild(h("h4",{style:{margin:"12px 0 0",fontSize:"13px",color:lv===1?"var(--red)":"var(--amber)"}},t+" ("+l.length+")"));l.forEach(x=>card.appendChild(item(x)));});
+  if(info.length){const d=h("details",{style:{marginTop:"14px"}},h("summary",{style:{fontSize:"13px",fontWeight:600,cursor:"pointer"}},"For information ("+info.length+")"));info.forEach(x=>d.appendChild(item(x)));card.appendChild(d);}
 }
 function renderAllocReport(el){
-  el.appendChild(h("p",{style:{fontSize:"12px",color:"var(--text2)",lineHeight:"1.6",marginBottom:"12px"}},
-    "Built from the current data, so it stays correct after per-date changes. The checks look for the half-term problems "+
-    "that cause missing or hidden places; the breakdown shows, for one activity, everyone who chose it, what happened, "+
-    "and what they actually have on each date."));
-  if(!allocRes||!allocRes.length){el.appendChild(h("div",{className:"alert alert-info"},"No allocation results yet — run the allocation first."));return;}
-  renderUpcomingChecks(el); // v169
-  // ── Checks
-  const ck=h("div",{className:"card card-pad mb-16"});el.appendChild(ck);
-  ck.appendChild(h("div",{style:{fontWeight:700,fontSize:"14px",marginBottom:"8px"}},"Checks"));
-  let issues=0;
-  const item=(tone,title,body)=>{issues++;const c=tone==="red"?"var(--red)":tone==="amber"?"var(--amber)":"var(--text2)";
-    const d=h("div",{style:{borderLeft:"3px solid "+c,padding:"6px 10px",margin:"8px 0",background:"var(--surface2)",borderRadius:"4px"}});
-    d.appendChild(h("div",{style:{fontWeight:600,fontSize:"12px",color:c}},title));if(body)d.appendChild(body);ck.appendChild(d);return d;};
-  const small=t=>h("div",{style:{fontSize:"11px",color:"var(--text2)",lineHeight:"1.6",marginTop:"2px"}},t);
-  // 1. Choices in a prescribed half
-  _formHalves().forEach(hv=>{
-    const sc=allocPrescribedChoiceScan(hv,formData);
-    sc.wrongYg.forEach(w=>item("red",displayYg(w.yg)?("Year "+displayYg(w.yg)):w.yg,
-      small(w.n+" of "+w.withCh+" have choices for "+halfLabel(hv)+", but every "+halfLabel(hv)+" date is prescribed for them. "+
-        "They were probably choosing for another half-term. Use Allocate \u2192 Check \u2192 Move choices between half-terms, then re-run.")));
-    // Individuals (not a whole year group) show up under hidden places below.
-  });
-  // 2. Hidden places
-  const masked=allocMaskedPlacements();
-  const fullM=masked.filter(m=>m.full);
-  if(fullM.length){
-    const byKind={related:[],out:[],removed:[],mixed:[],other:[]};fullM.forEach(m=>byKind[m.kind].push(m));
-    const d=item(byKind.out.length||byKind.other.length?"amber":"grey",fullM.length+" engine place(s) hidden on every date by per-date changes",
-      small("Each still counts against the activity's capacity when the allocation is run. "+
-        (byKind.related.length?byKind.related.length+" moved within the same family (e.g. Bake-Off \u2192 Bake-Off K) — expected if you split a group by hand. ":"")+
-        (byKind.out.length?(()=>{const whole=byKind.out.filter(m=>{const cv=_halfCoverValues(m.email,m.half);return cv&&cv.every(_isOutOfSchool);}).length;
-          return byKind.out.length+" out of school on every date of the activity"+(whole?" ("+whole+" for the whole half-term — re-running frees "+(whole===1?"that place":"those places")+")":"")+
-            (byKind.out.length-whole?". For the rest, set a half-term override of Out of school to release the place":"")+". ";})():"")+
-        (byKind.mixed.length?byKind.mixed.length+" moved partly within the family. ":"")+
-        (byKind.other.length?byKind.other.length+" moved to something unrelated — the place is doing nothing. ":"")+
-        (byKind.removed.length?byKind.removed.length+" cleared per date. ":"")));
-    const det=h("details",{style:{marginTop:"4px"}});det.appendChild(h("summary",{style:{fontSize:"11px",cursor:"pointer"}},"Show them"));
-    const lst=h("div",{style:{fontSize:"11px",lineHeight:"1.7",maxHeight:"260px",overflow:"auto"}});
-    ["out","other","mixed","removed","related"].forEach(k=>byKind[k].forEach(m=>lst.appendChild(h("div",null,
-      h("b",null,_arName(m.email))," ("+_arYg(m.email)+") · "+halfLabel(m.half)+" · "+m.act+" \u2192 ",
-      h("span",{style:{color:k==="related"?"var(--text3)":"var(--amber)"}},[...new Set(m.values)].join(" / "))))));
-    det.appendChild(lst);d.appendChild(det);
-  }
-  const partM=masked.filter(m=>!m.full&&m.kind!=="related");
-  if(partM.length){const d=item("grey",partM.length+" place(s) hidden on some dates",small("Usually a one-off (out of school, a match). Listed for completeness."));
-    d.appendChild(small(partM.map(m=>_arName(m.email)+" · "+m.act+" · "+m.hidden.map(_arShortDate).join(", ")+" \u2192 "+[...new Set(m.values)].join(" / ")).join(" · ")));}
-  // 3. Unmatched with suggestions
-  const um=allocUnmatchedHelp();
-  if(um.length){const d=item("red",um.length+" pupil(s) with no activity after the run","");
-    um.forEach(u=>d.appendChild(small([
-      h("b",null,_arName(u.email))," ("+_arYg(u.email)+", "+halfLabel(u.half)+") wanted "+(u.choices.join(", ")||"nothing valid")+
-      (u.whyNot.length?" — "+[...new Set(u.whyNot.map(w=>w.act+": "+w.reason))].join("; "):"")+". ",
-      u.sugg.length?h("span",{style:{color:"var(--green)"}},"Room now in: "+u.sugg.slice(0,4).map(x=>x.act+" ("+x.room+" free"+(x.dates<x.of?", "+x.dates+"/"+x.of+" dates":"")+")").join(", ")):
-        h("span",{style:{color:"var(--text3)"}},"No related activity with room.")])));}
-  // 4. Upcoming gaps
-  const gaps=allocYearGroupGaps();
-  gaps.forEach(g=>{
-    const ds=Object.keys(g.dates).map(Number).sort((a,b)=>_pupilYmd(dates[a].full)-_pupilYmd(dates[b].full));
-    const big=ds.some(di=>g.dates[di]>=10);
-    const noChoice=_formHalves().filter(hv=>ds.some(di=>dates[di].half===hv)&&!g.choices[hv]);
-    item(big?"amber":"grey",(displayYg(g.yg)?"Year "+displayYg(g.yg):g.yg)+": "+g.pupils.size+" pupil(s) with nothing on an upcoming date",
-      small(ds.map(di=>_arShortDate(di)+" ("+g.dates[di]+")").join(", ")+
-        (noChoice.length?". No "+(displayYg(g.yg)?"Year "+displayYg(g.yg):g.yg)+" choices are recorded for "+noChoice.map(halfLabel).join(" or ")+
-          " — is their programme still to be set?":". Mostly pupils with no form response or not placed.")));
-  });
-  if(!issues)ck.appendChild(h("div",{className:"alert alert-success"},"✓ No problems found."));
-  // ── Past dates where the register and the allocation disagree (v165)
-  try{
-    const mm=allocHistoryMismatches();
-    const act=mm.filter(x=>!x.benign), benign=mm.filter(x=>x.benign);
-    if(act.length){
-      const paid=act.filter(x=>x.paid);
-      const d=item(paid.length?"amber":"grey",
-        act.length+" past mark(s) taken against a different activity from the allocation"+(paid.length?" \u2014 "+paid.length+" on a paid activity":""),
-        small("The disbursement export prices each date from the allocation and then looks for the mark under that activity, "+
-          "so these dates bill wrongly: an attended session can read as unattended, or a pupil can be charged for something they were not on. "+
-          "Fix by setting that date's per-date entry to what the register says, not by changing the register."));
-      const lst=h("div",{style:{fontSize:"11px",lineHeight:"1.7",maxHeight:"240px",overflow:"auto"}});
-      act.forEach(x=>lst.appendChild(h("div",null,
-        h("b",null,_arName(x.ne))," ("+_arYg(x.ne)+") · "+_arShortDate(x.di)+" · register: ",
-        h("span",{style:{color:"var(--amber)"}},x.markedOn+" ("+attLabel(x.a||x.b)+")"),
-        " · allocated: "+(x.allocatedTo||"nothing")+(x.paid?" · paid activity":""))));
-      d.appendChild(lst);
-    }
-    if(benign.length)item("grey",benign.length+" past mark(s) on a component register",
-      small("Expected for split activities: the mark sits on the component (e.g. the Multisports half) while the allocation names the pairing. "+
-        "Worth knowing only because billing looks up the pairing name, so these are invisible to a per-date charge."));
-  }catch(e){console.error("history mismatch check failed",e);}
+  renderAllocTodo(el);   // v216
+  if(!allocRes||!allocRes.length)return;
   // ── Per-date moves that belong at half-term level (v163)
   try{_arRenderConversions(el);}catch(e){console.error("conversion panel failed",e);}
   // ── Activity breakdown
   const bc=h("div",{className:"card card-pad mb-16"});el.appendChild(bc);
-  bc.appendChild(h("div",{style:{fontWeight:700,fontSize:"14px",marginBottom:"8px"}},"Activity breakdown"));
+  bc.appendChild(h("h3",{style:{fontSize:"14px",margin:"0 0 4px"}},"One activity in detail"));
+  bc.appendChild(h("p",{style:{fontSize:"12px",color:"var(--text2)",margin:"0 0 8px"}},"Everyone who chose it, what happened, and what they have on each Saturday."));
   const halves=_formHalves();
   // v205: open on the half-term of the next LEX date; it opened on the term's second, which may have no choices yet
   if(!window._arHalf||!halves.includes(window._arHalf)){const _nd=nextLexDi(),_nh=_nd==null?"":dates[_nd].half;window._arHalf=halves.includes(_nh)?_nh:halves[0];}
@@ -10780,9 +10749,9 @@ function renderAllocReport(el){
   const running=acts.filter(a=>a.di.some(d=>halfDi.includes(d))&&a.type!=="designation").map(a=>a.n).sort((x,y)=>x.localeCompare(y));
   if(!window._arAct||!running.includes(window._arAct))window._arAct=running[0]||"";
   const redraw=()=>{el.innerHTML="";renderAllocReport(el);};
-  const hs=h("select",{onChange:e=>{window._arHalf=e.target.value;redraw();}});
+  const hs=h("select",{"aria-label":"Half-term",onChange:e=>{window._arHalf=e.target.value;redraw();}});
   halves.forEach(x=>hs.appendChild(h("option",{value:x,selected:x===hv},halfLabel(x))));
-  const as=h("select",{onChange:e=>{window._arAct=e.target.value;redraw();}});
+  const as=h("select",{"aria-label":"Activity",onChange:e=>{window._arAct=e.target.value;redraw();}});
   running.forEach(n=>as.appendChild(h("option",{value:n,selected:n===window._arAct},n)));
   bc.appendChild(h("div",{className:"flex",style:{gap:"8px",flexWrap:"wrap",marginBottom:"10px"}},hs,as));
   if(!window._arAct){bc.appendChild(h("div",{style:{fontSize:"12px",color:"var(--text3)"}},"No activities run in this half-term."));return;}
@@ -10806,9 +10775,9 @@ function renderAllocReport(el){
   br.rows.slice().sort((x,y)=>(order[x.outcome]??9)-(order[y.outcome]??9)||(x.rank||9)-(y.rank||9)||_arName(x.email).localeCompare(_arName(y.email))).forEach(r=>{
     const col=r.outcome.startsWith("placed")?"var(--green)":r.outcome==="missed"||r.outcome==="unmatched"?"var(--red)":"var(--text2)";
     tb.appendChild(h("tr",null,
-      h("td",null,_arName(r.email)),h("td",{style:{textAlign:"center"}},_arYg(r.email)),
+      h("td",null,_pupilLink(r.email)),h("td",{style:{textAlign:"center"}},_arYg(r.email)),
       h("td",{style:{textAlign:"center"}},r.rank?["1st","2nd","3rd"][r.rank-1]:"—"),
-      h("td",null,h("span",{style:{color:col,fontWeight:600}},r.outcome),r.detail?h("span",{style:{color:"var(--text3)"}}," "+r.detail):null),
+      h("td",null,h("span",{style:{color:col,fontWeight:600}},r.outcome),r.detail?h("span",{style:{color:"var(--text3)"}}," "+r.detail.replace("__UNASSIGNED__","no activity")):null),
       ...r.dates.map(v=>h("td",{style:{textAlign:"center",whiteSpace:"nowrap",color:v===window._arAct?"var(--green)":v?"var(--amber)":"var(--text3)"},title:v||"nothing"},
         v===window._arAct?"✓":v?v:"—"))));
   });

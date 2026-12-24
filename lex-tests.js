@@ -1724,7 +1724,7 @@ var CHK = w => new Function("W", `
   t("today's Saturday still counts as to come", today.missingAct.some(x => x.di === 1));
   const after = CHK(Object.assign({}, W, { today: 20261011 }));
   t("once every date has passed there is nothing to fix", Object.values(after).every(l => !l.length));
-  t("the card is shown at the top of the Allocation Report", has("  renderUpcomingChecks(el); // v169\r\n"));
+  t("the checks feed the to-do list at the top of the page (v216)", has("  renderAllocTodo(el);   // v216\r\n") && has("up=allocUpcomingChecks(todayYmd)"));
   t("Results by Date is reached through its own sub-tab", has('window._allocSub="results";window._resultsSub="bydate";'));
 }
 
@@ -2200,7 +2200,7 @@ S("v174 — Set lists in the backup; block-timetable gaps before each Saturday")
   t("a pupil in no set of a block with no Supported Study is listed", g.some(x => x.act === "LT A then B" && x.block === "B" && x.emails.join() === "bo@x.com"));
   t("…but not where Supported Study catches them (block A)", !g.some(x => x.block === "A"));
   t("…and exactly those two", g.length === 2, JSON.stringify(g));
-  t("the card lists them", has('section("Block timetable: set lists missing, or pupils with no set and no Supported Study",r.blockGaps,'));
+  t("the to-do list shows them (v216)", has('group(up.blockGaps,x=>x.act+"|"+x.why)'));
 }
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -4923,7 +4923,7 @@ function v212Tests() {
   t("every tool from the old page still has a home", ["renderUnmatchedResponses", "renderNameFixes", "renderMoveChoices", "renderResponsesTable", "renderBulkAssign", "renderSubGroupSplitter"].every(f => all.includes(f + "(el)") && src.split("function " + f + "(el){").length === 2));
   t("whole-year-group changes start with only the Saturdays to come ticked", page("renderBulkAssign").includes("checked:!_diHasHappened(di)"));
   t("a register that redraws itself keeps the steps on show", !/renderRegisters\(m\)/.test(src.replace("else renderRegisters(m);}", "")) && has('if(currentTab==="alloc")renderAlloc(m)'));
-  t("every place a button jumps to on Notices exists", [...src.matchAll(/_goNotices\("([^"]+)"\)/g)].length === 5 && [...src.matchAll(/_goNotices\("([^"]+)"\)/g)].every(x => src.split('id:"' + x[1] + '"').length === 2));
+  t("every place a button jumps to on Notices exists", [...src.matchAll(/_goNotices\("([^"]+)"\)/g)].length === 6 && [...src.matchAll(/_goNotices\("([^"]+)"\)/g)].every(x => src.split('id:"' + x[1] + '"').length === 2));
 
   if (!BK) { skip++; console.log("  SKIP  no backup — real-data steps and files"); return; }
   const B = BK, x = ENG({ acts: B.acts, dates: B.dates, pupils: B.pupils, fd: B.formData, ao: Object.assign({}, B.allocOverrides, { _term: "Spring" }), ado: B.allocDateOverrides, res: B.allocRes, att: B.attendance, today: 20261224 });
@@ -5121,6 +5121,78 @@ function v215Tests() {
   t("real data: nobody is told they got a choice they aren't on, and every place is explained", sat > 100 && !bad && !odd, [sat, bad, odd].join());
 }
 
+function v216Tests() {
+  S("v216 — the allocation report as a to-do list");
+  const D = [["12/09/2026", "A1"], ["09/01/2027", "Sp1"], ["16/01/2027", "Sp1"], ["13/03/2027", "Sp2"], ["20/03/2027", "Sp2"], ["24/04/2027", "S1"]].map(([full, half]) => ({ full, half, label: "Sat " + ({ "12/09/2026": "12 Sep 2026", "09/01/2027": "9 Jan 2027", "16/01/2027": "16 Jan 2027", "13/03/2027": "13 Mar 2027", "20/03/2027": "20 Mar 2027", "24/04/2027": "24 Apr 2027" })[full] }));
+  const none = { missingAct: [], unstaffed: [], idleStaff: [], nearDup: [], badCodes: [], overCap: [], blockGaps: [] };
+  const M = W => new Function("W", "went", `
+    const dates=W.dates,pupils=W.pupils||[],formData=W.fd||[],allocRes=W.res||[];let currentTab="",adminSub="",staffFilter="old",staffCalTerm="";const window={};
+    function _todayYmd(){return W.today||20261224;} function normEmail(e){return String(e||"").trim().toLowerCase();}
+    function allocUpcomingChecks(){return Object.assign({},W.none,W.up);} function allocPrescribedChoiceScan(){return {wrongYg:W.wrong||[]};}
+    function _formHalves(){return ["Sp1","Sp2"];} function buildEngMap(){return {};} function getEffectiveAllocOnDate(ne,di){return (W.on||{})[ne+"|"+di]||null;}
+    function allocUnmatchedHelp(){return W.help||[];} function ygSort(a){return a.sort();} function _choicesFor(f){return f?["Golf"]:[];}
+    function allocHistoryMismatches(){if(W.boom)throw new Error("x");return W.mm||[];} function attLabel(x){return x;} function _arName(e){return e.split("@")[0];}
+    function allocConvertibleMoves(){return W.conv||[];} function allocMaskedPlacements(){return W.mask||[];}
+    const console={error(){}},go=n=>(...a)=>went.push(n+" "+a.map(x=>x===undefined?"":x).join("|").trim());
+    const _goStaffCal=go("staff"),_goResultsByDate=go("bydate"),_goActivityRow=go("act"),_goAlloc=go("alloc"),_goNotices=go("notices"),render=()=>went.push("render "+currentTab+"/"+adminSub);
+    ${["function parseDateDmy(", "function sortedDateIndices(){", "function _diHasHappened(di,todayYmd){", "function halfLabel(half){", "function _whyNotText(w){", "function allocTodo(todayYmd){"].map(a => grab(a, "\r\n}", a)).join("\n")}
+    ${["function _pupilYmd(full){", "function allocTodoCount(){"].map(a => grab(a, "\r\n", a)).join("\n")}
+    return {todo:allocTodo(),count:allocTodoCount()};`)(Object.assign({ dates: D, none }, W), M.went = []);
+  const E = n => n + "@example.test", P = (n, yg) => ({ email: E(n), yg });
+  const T = W => M(W).todo, line = x => x.level + " " + x.title + " | " + x.text;
+  t("nothing wrong, nothing listed", !T({}).length && M({}).count === 0);
+
+  // staffing
+  let l = T({ up: { unstaffed: [{ di: 3, sess: "B", name: "Yoga", pupils: 4, acts: ["Knit then Yoga"] }, { di: 1, sess: "A", name: "Yoga", pupils: 6, acts: ["Knit then Yoga"] }, { di: 3, sess: "A", name: "Yoga", pupils: 5, acts: ["Yoga"] }] } });
+  t("one activity with no staff is one entry, however many dates and sessions", l.length === 1 && line(l[0]) === "1 Yoga: 6 pupils, no staff | 13 Mar (P1 and P4), 9 Jan (P1). Part of Knit then Yoga.", l.map(line).join(" // "));
+  l[0].btns[0][1](); t("…and its button opens the Staff Calendar at a date it is on", M.went[0] === "staff 3|", M.went.join());
+  const four = ["A", "B", "C", "D"].flatMap(n => ["A", "B"].map(sess => ({ di: 3, sess, name: "Group " + n, pupils: 12, acts: ["Group " + n] })));
+  l = T({ up: { unstaffed: four.concat([{ di: 1, sess: "A", name: "Yoga", pupils: 1, acts: ["Yoga"] }]) } });
+  t("three or more on the same dates are one job; another date is its own", l.length === 2 && line(l[0]) === "1 Yoga: 1 pupil, no staff | 9 Jan (P1)." && line(l[1]) === "1 4 activities have pupils and no staff | 13 Mar (P1 and P4): Group A (12), Group B (12), Group C (12), Group D (12).", l.map(line).join(" // "));
+  l = T({ up: { idleStaff: [1, 2, 3].map(di => ({ di, code: "AB", name: "Old", sess: "", why: "no pupils on it this date" })).concat([{ di: 1, code: "CD", name: "Old", sess: "", why: "no pupils on it this date" }]) } });
+  t("staff on something with nobody on it: one entry, worth tidying, naming everyone", l.length === 1 && line(l[0]) === "2 Staff on “Old”, but no pupils on it that day | 9 Jan, 16 Jan, 13 Mar: AB, CD.", l.map(line).join(" // "));
+  l = T({ up: { idleStaff: [0, 1, 2, 3, 4, 5].map(di => ({ di, code: "AB", name: "Old", sess: "", why: "no pupils on it this date" })) } });
+  t("a long list of dates is cut short; one person's button shows just them", l[0].text === "12 Sep, 9 Jan, 16 Jan, 13 Mar and 2 more: AB." && (l[0].btns[0][1](), M.went[0] === "staff 0|AB"), l[0].text);
+  // entries and capacity
+  l = T({ up: { missingAct: [{ di: 3, email: E("a"), value: "Ghost", why: "no activity has this name" }, { di: 1, email: E("a"), value: "Ghost", why: "no activity has this name" }, { di: 1, email: E("b"), value: "Ghost", why: "no activity has this name" }, { di: 2, email: E("a"), value: "Golf", why: "doesn't run on this date" }], overCap: [{ di: 1, act: "Kayak", n: 9, cap: 8 }, { di: 2, act: "Kayak", n: 10, cap: 8 }] } });
+  t("pupils down for something that isn't there or isn't on", l.some(x => x.title === "2 pupils down for “Ghost”, which isn't an activity in LEX" && x.btns.length === 1 && x.di === 1 && x.text.startsWith("9 Jan, 13 Mar.")) && l.some(x => x.title === "1 pupil down for “Golf”, which doesn't run that day" && x.btns.length === 2), l.map(line).join(" // "));
+  t("over capacity: one entry per activity, with each day's number", l.some(x => line(x) === "1 Kayak: more pupils than its 8 places | 9 Jan has 9, 16 Jan has 10. Move someone, or raise the number of places."));
+  l.find(x => /Kayak/.test(x.title)).btns.forEach(b => b[1]()); t("…with a way to see who, and to change the places", M.went.join() === "bydate 1|Kayak,act Kayak", M.went.join());
+  t("soonest first", (() => { const q = T({ up: { overCap: [{ di: 3, act: "Late", n: 2, cap: 1 }, { di: 1, act: "Soon", n: 2, cap: 1 }], idleStaff: [{ di: 1, code: "AB", name: "Z", sess: "", why: "w" }] } }); return q.map(x => x.title.split(":")[0]).join().startsWith("Soon,Late,Staff on"); })());
+  // pupils with nothing
+  const all = (n, dis) => Object.fromEntries(dis.map(di => [E(n) + "|" + di, "Golf"]));
+  l = T({ pupils: [P("ann", "Year 10"), P("bo", "Year 10"), P("cy", "Year 10")], fd: [{ email: E("ann") }], on: Object.assign(all("ann", [2, 4]), all("bo", [3, 4]), all("cy", [1, 2, 3, 4])),
+    help: [{ email: E("ann"), half: "Sp1", whyNot: [{ act: "Golf", reason: "full", detail: "8/8" }], sugg: [{ act: "Chess", dates: 1, of: 2 }, { act: "Art", dates: 2, of: 2 }] }] });
+  t("pupils with nothing are listed by year, this term's Saturdays to come only", l.length === 1 && line(l[0]) === "1 Year 10: 2 pupils have nothing on 3 Saturdays | 9 Jan (2), 16 Jan (1), 13 Mar (1).", l.map(line).join(" // "));
+  t("each with why, and what has room", l[0].rows[0].note === "9 Jan, 13 Mar · Golf: full (8 of 8) by the time they were placed · room in Art" && l[0].rows[1].note === "9 Jan, 16 Jan · hasn't chosen for Spring 1", JSON.stringify(l[0].rows));
+  t("Move opens on the right day or half-term, with the activity that has room", l[0].rows[0].move.join() === "d:1,Art" && l[0].rows[1].move.join() === "h:Sp1,", JSON.stringify(l[0].rows.map(x => x.move)));
+  t("reminder emails are offered when someone hasn't chosen", l[0].btns.map(b => b[0]).join() === "Reminder emails");
+  l = T({ pupils: Array.from({ length: 12 }, (_, i) => P("p" + i, "Year 9")), on: Object.assign({}, ...Array.from({ length: 12 }, (_, i) => all("p" + i, [1, 2, 3]))) });
+  t("a whole year with nothing is a programme to set, not twelve reminders", l[0].title === "Year 9: everyone has nothing on 20 Mar" && l[0].btns.map(b => b[0]).join() === "Whole Year Group" && l[0].text === "Nobody in Year 9 chose for Spring 2, so this is for you to set." && !l[0].rows[0].note.includes("chosen"), l.map(line).join(" // "));
+  l = T({ pupils: Array.from({ length: 12 }, (_, i) => P("p" + i, "Year 9")), fd: [{ email: E("p1") }], on: Object.assign({}, ...Array.from({ length: 12 }, (_, i) => all("p" + i, [1, 2, 3]))) });
+  t("…even when one of them did choose", l[0].btns.map(b => b[0]).join() === "Whole Year Group" && l[0].text === "", l.map(line).join(" // ") + l[0].btns.map(b => b[0]));
+  // what is over
+  t("a half-term that is over is left out", !T({ today: 20270701, pupils: [P("ann", "Year 10")], wrong: [{ yg: "Year 10", n: 5, withCh: 6 }], mask: [{ email: E("ann"), half: "Sp1", act: "Golf", full: true, kind: "other", hidden: [1, 2], values: ["Chess"] }] }).length);
+  const mk = (kind, full) => ({ email: E("ann"), half: "Sp1", act: "Golf", full, kind, hidden: [1], values: ["Chess", "Chess"] });
+  l = T({ mask: [mk("other", true), mk("related", true), mk("out", false)], conv: [{ ne: E("bo"), half: "Sp1", kind: "other", canConvert: true, dis: [1] }, { ne: E("cy"), half: "Sp1", kind: "other", canConvert: false, dis: [] }] });
+  t("places held but not used are worth tidying; moves within a group and one-offs are for information", l.map(x => x.level + x.title).join("|") === "21 pupil holds a place they won't use|21 pupil holds a place, but every Saturday is set to something else|31 pupil moved to another group of the same activity|31 pupil away from their usual activity on some Saturdays", l.map(x => x.level + x.title).join("|"));
+  t("a place that can be freed isn't listed twice", T({ mask: [mk("other", true)], conv: [{ ne: E("ann"), half: "Sp1", kind: "other", canConvert: true, dis: [1] }] }).length === 1);
+  // registers and bills
+  const mm = (paid, benign) => ({ di: 0, ne: E("ann"), markedOn: "Golf", allocatedTo: "", a: "present", b: "", paid, benign });
+  l = T({ mm: [mm(true, false), mm(false, false), mm(false, true)] });
+  t("a mark under the wrong activity matters when there is money in it", l.map(x => x.level).join() === "1,3,3" && l[0].rows[0].note === "12 Sep · register says Golf (present), LEX has nothing" && l[0].rows[0].see.join() === "0,ann", JSON.stringify(l[0]));
+  t("the number on the tab leaves out what is only for information", M({ mm: [mm(true, false), mm(false, false), mm(false, true)] }).count === 1);
+  t("one check failing doesn't lose the rest", T({ boom: true, up: { overCap: [{ di: 1, act: "K", n: 2, cap: 1 }] } }).length === 1);
+
+  // links to Results by Date
+  const R = (pupils, on) => { const window = { _bdFilter: { x: 1 } }; let term = ""; new Function("window", "pupils", "dates", "getEffectiveAllocOnDate", "buildEngMap", "normEmail", "_arName", "_termOfHalf", "_termQuickSet", "render", "di", "value", "search", "let currentTab;" + grab("function _goResultsByDate(di,value,search){", "\r\n  if(value!=null)", "_goResultsByDate") + "if(value!=null)window._bdFilter['date_'+di]=new Set([value]);}\n_goResultsByDate(di,value,search);")
+    (window, pupils, D, ne => on[ne], () => ({}), e => e, e => e.split("@")[0], h => h[0] === "S" ? "Spring" : "Autumn", v => { term = v; }, () => {}, 1, "Kayak", ""); return [window._bdLinkYg, term, Object.keys(window._bdFilter).join()].join("|"); };
+  t("a link to who is on an activity opens on their year and term, not on the last year looked at", R([P("a", "Year 10"), P("b", "Year 9")], { [E("a")]: "Kayak" }) === "Year 10|Spring|date_1", R([P("a", "Year 10"), P("b", "Year 9")], { [E("a")]: "Kayak" }));
+  t("…and on every year if they are from more than one", R([P("a", "Year 10"), P("b", "Year 9")], { [E("a")]: "Kayak", [E("b")]: "Kayak" }).startsWith("__ALL__"));
+  t("the link's year lasts only while its filter is on, and gives way to a year button", has('const _bdYgCur=window._bdLinkYg||_ygQuickGet();') && has('_ygQuickSet(val);window._bdLinkYg="";') && has('window._bdLinkYg&&!window._bdSearch&&!Object.values(window._bdFilter).some(s=>s&&s.size>0))window._bdLinkYg="";'));
+  t("the calendar's columns can be found by date", has('const th2=h("th",{"data-di":String(di),style:{minWidth:"128px"'));
+}
+
 // ── summary ──────────────────────────────────────────────────────────────────
 (async () => {
   try { await p0Tests(); }
@@ -5201,6 +5273,8 @@ function v215Tests() {
   catch (e) { fail++; failures.push("v214 → the tests threw: " + e.message); console.log("  FAIL  the v214 tests threw — " + (e.stack || e)); }
   try { v215Tests(); }
   catch (e) { fail++; failures.push("v215 → the tests threw: " + e.message); console.log("  FAIL  the v215 tests threw — " + (e.stack || e)); }
+  try { v216Tests(); }
+  catch (e) { fail++; failures.push("v216 → the tests threw: " + e.message); console.log("  FAIL  the v216 tests threw — " + (e.stack || e)); }
   try { await v186Tests(); }
   catch (e) { fail++; failures.push("v186 → the tests threw: " + e.message); console.log("  FAIL  the v186 tests threw — " + (e.stack || e)); }
   try { await blockTests(); }
