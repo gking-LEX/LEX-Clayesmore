@@ -314,8 +314,8 @@ S("v144 — Per-date allocation import");
   t("unknown date matches nothing", D._pdiMatchDate("25/12/2026").length === 0);
   t("'Year Group' is not read as a date", D._pdiMatchDate("Year Group").length === 0);
   t("'Email' is not read as a date", D._pdiMatchDate("Email").length === 0);
-  t("importer blocks on unknown activity names", has("Cannot import — these activity names do not exist: "));
-  t("blank cell leaves the allocation alone", has('if(!cell)return;                              // blank = leave alone'));
+  t("importer blocks on unknown activity names", has("Nothing can be saved until these names match an activity in LEX: "));
+  t("blank cell leaves the allocation alone", has('if(!cell)return;                 // blank = leave alone'));
   t("CLEAR removes an override", has('if(/^clear$/i.test(cell))'));
 }
 
@@ -337,11 +337,11 @@ S("v180 — Per-date import accepts designations (Out of school, Supported Study
   t("an activity name is not a designation", d("Y9 Bouldering") === null);
   t("a name that only starts like one is not a designation", d("Out of school trip") === null && d("OOS Club") === null);
   t("a blank cell is not a designation", d("") === null && d(null) === null);
-  const iDes = src.indexOf("const desig=_pdiDesignation(cell);");
+  const iDes = src.indexOf("const desig=_pdiDesignation(cell);"), iBody = grab("function planDateSheet(R,opts){", "\r\n}", "planDateSheet");
   const iAct = src.indexOf("const act=findActByName_exact(cell)||findActByName(cell);", iDes);
   t("the importer checks designations before looking for an activity", iDes > 0 && iAct > iDes && iAct - iDes < 300);
   t("a designation is written as an override, not added to the unknown names",
-    has("if(desig){writes.push({di:dc.di,email:pe,key,act:desig});return;}"));
+    iBody.includes("if(desig){put(desig);return;}"));
 }
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -1022,9 +1022,10 @@ var ENG_SRC = [
   grab("function cmpPupilYgSurname(", "\r\n}", "cmpPupilYgSurname"),
   // v212: steps and downloads
   ...["unknownChoiceNames(){", "pupilsWithoutPlace(){", "allocStepNotes(){", "saturdayRows(list,dis){", "choiceRows(list){", "attendanceRows(list,dis,cache){", "responseRows(){",
-    "letterRows(people,dis,placeOf){", "registerActNames(di){", "pupilsMissingChoices(){", "buildAllocCache(emails,diList){", "getPupilHalfInfo(ne,half,engMap){", "formatPupilHalfDisplay(info,halfOvr){",
+    "letterRows(people,dis,placeOf){", "parseSheetText(raw){", "_excelDate(v){", "readSheet(rows){", "planResponses(R,opts){", "applyResponses(P){", "planDateSheet(R,opts){", "saveDateBatch(list,done){",
+    "_pdiMatchDate(header){", "_pdiDesignation(cell){", "applyRememberedNameFixes(rows){", "_nameFixes(){", "normaliseHouse(raw){", "registerActNames(di){", "pupilsMissingChoices(){", "buildAllocCache(emails,diList){", "getPupilHalfInfo(ne,half,engMap){", "formatPupilHalfDisplay(info,halfOvr){",
     "resolveFormPupil(submitted,ix){", "unresolvedResponses(){", "_familyEmailIndex(){", "_pupilFamilyEmails(p){", "_pcIsFamily(rel){"].map(f => grab("function " + f, "\r\n}", f)),
-  grab("function csvCell(v){", "\r\n", "csvCell"), grab("const PC_NON_FAMILY=", "\r\n", "PC_NON_FAMILY"), grab("const SPECIAL_ALLOCS=", "\r\n", "SPECIAL_ALLOCS"),
+  grab("async function saveUpload(R,P){", "\r\n}", "saveUpload"), grab("const UPLOAD_SLOTS=", "\r\n", "UPLOAD_SLOTS"), grab("function _pdiLooksLikeDate(s){", "\r\n", "_pdiLooksLikeDate"), grab("const _nOf=", "\r\n", "_nOf"), grab("function csvCell(v){", "\r\n", "csvCell"), grab("const PC_NON_FAMILY=", "\r\n", "PC_NON_FAMILY"), grab("const SPECIAL_ALLOCS=", "\r\n", "SPECIAL_ALLOCS"),
   // v210: pupils who have left
   grab("function _leaverKeeps(ne,di){", "\r\n", "_leaverKeeps"),
   grab("function leaversWithEntries(){", "\r\n}", "leaversWithEntries"),
@@ -1049,7 +1050,7 @@ var ENG = (w) => new Function("W", `
   const _actMap=new Map();acts.forEach(a=>_actMap.set(a.n,a));        // last wins, as _actCache does
   function findActByName_exact(n){return _actMap.get(n)||null;}
   function findPupilByEmail(e){return pupils.find(p=>normEmail(p.email)===normEmail(e))||null;}
-  function halfLabel(h){return h;}
+  function halfLabel(h){return (W.labels||{})[h]||h;}
   function autoLinkFormEmails(){return {linked:0,pending:0};}
   function logAction(a,d){actions.push(a+" "+d);}
   function takeSnapshot(l){return W.onSnap?W.onSnap(l,allocRes):undefined;} function saveAll(){} function invalidateCaches(){_engMapCache=null;_allAllocEmailsCache=null;}
@@ -1059,6 +1060,7 @@ var ENG = (w) => new Function("W", `
   // v206: "today" is before every date unless a test says otherwise; per-date writes are recorded.
   function _todayYmd(){return W.today||20000101;} function saveLocal(){} function updateSyncBadge(){}
   let _lastUserActivity=0,_autosnapDirty=false;const attendance=W.att||{},consentMap=W.consent||{},gone=[];
+  let _upload=null,_lastUpload=null,midSave=null;const window={scrollTo(){}};function _redrawAlloc(){} async function snapshotBeforeAction(){if(midSave)midSave({acts,pupils,formData,allocDateOverrides});return !W.noBackup;}
   function _updateUndoBtn(){} function _queueOvrDelete(k){gone.push(k);} function _confirmedOvrDelete(){return Promise.resolve(true);}
   let _pendingOvrDel=W.pendingDel||{},syncStatus="",supaClient=W.online?{}:null;const _touchedOvrKeys=new Set(),sent=[];
   function _savePendingOvrDel(){} function dateOvrWriteMany(rows){sent.push(...rows);return Promise.resolve(rows.map(()=>true));}
@@ -1066,6 +1068,7 @@ var ENG = (w) => new Function("W", `
   return {run(){runAllocEngineV12();return {res:allocRes,log:allocLog,wl:waitingList};},
     go(keep){runAllocEngineV12(keep);return {res:allocRes,log:allocLog,wl:waitingList,run:_allocLastRun};},
     leavers,emptied,find:findPupilOrLeaver,roster:findPupilByEmail,label:_leaverLabel,remember:rememberLeavers,unnamed:unnamedLeavers,nameFrom:nameLeaversFrom,leftOn:leaversOnDates,onDate:getPupilsOnActDate,
+    U:{text:parseSheetText,xl:_excelDate,read:readSheet,plan:planResponses,put:applyResponses,dates:planDateSheet,async save(rows,o,mid){_upload=Object.assign({rows,name:"f.csv"},o);const R=readSheet(rows),P=R.kind==="dates"?planDateSheet(R,_upload):planResponses(R,_upload);midSave=mid||null;return saveUpload(R,P);},undo(){return _lastUpload.undo();},get last(){return _lastUpload;}},
     S:{names:unknownChoiceNames,noPlace:pupilsWithoutPlace,notes:allocStepNotes,sat:saturdayRows,choice:choiceRows,att:attendanceRows,resp:responseRows,letter:letterRows,regs:registerActNames,missing:pupilsMissingChoices,cell:csvCell},
     left:leaversWithEntries,clearLeft:clearFutureEntries,get forms(){return formData;},get wait(){return waitingList;},att:attendance,
     undo:undoChange,canUndo:_canUndo,state:_pupilState,note:_noteUndo,get undos(){return _undoList;},
@@ -3148,7 +3151,7 @@ async function v179Tests() {
   // ── every other bulk change ──
   {
     const labels = ['"an activities import"', '"“"+title+"”"', '"a pupil import"', '"a pupil import (full sync)"', '"a venues import"', '"a parent-contacts import"',
-      '"a form-responses import"', '"clearing all form responses"', '"a set-list import"', '"“Archive & Start New Term”"', '"restoring the archived term “"+a.name+"”"',
+      'isDates?"an upload of Saturdays":"a form-responses import"', '"clearing all form responses"', '"a set-list import"', '"“Archive & Start New Term”"', '"restoring the archived term “"+a.name+"”"',
       '"clearing all consent"', '"clearing all date overrides"', '"restoring an auto-snapshot"', '"restoring a local snapshot"'];
     const missing = labels.filter(l => !has("snapshotBeforeAction(" + l + ")"));
     t("a cloud snapshot before every import, clear-all, restore and Archive & Start New Term", !missing.length, missing.join(", "));
@@ -3631,9 +3634,9 @@ async function v188Tests() {
   M = WM((n, url, o) => o.method === "POST" && n === 2);
   ok = await M.f(rows.slice(0, 1200));
   t("a failed request marks only its own rows as failed", ok.slice(0, 500).every(Boolean) && ok.slice(500, 1000).every(x => !x) && ok.slice(1000).every(Boolean));
-  t("Bulk Assign, the per-date import and Clear all use it; none fires one request per row",
+  t("Bulk Assign, an upload of Saturdays and Clear all use it; none fires one request per row",
     has("dateOvrWriteMany(writes.map(w=>({di:w.di,email:w.email,activity:isClear?\"\":act}))).then(results=>{ // v188: batched")
-    && has("dateOvrWriteMany(all.map(w=>({di:w.di,email:w.email,activity:w.act===null?\"\":w.act}))).then(res=>{ // v188: batched")
+    && has("dateOvrWriteMany(list.map(w=>({di:w.di,email:w.email,activity:w.act===null?\"\":w.act}))).then(res=>{ // v188: batched")
     && has("dateOvrWriteMany(keys.map(k=>{") && !/Promise\.all\([a-z]+\.map\([^)]*dateOvrUpsert/.test(src));
   // Results by Date: lazy dropdowns, sort once, change in place.
   const bd = grab("function renderResultsByDate(el){", "\r\nfunction ", "renderResultsByDate");
@@ -3759,7 +3762,7 @@ function v189Tests() {
     t("switching back to Autumn saves Spring's responses the same way", r === true && W.f.ao._term === "Autumn" && /_Spring_form_responses_/.test((W.env.dl[0] || {}).download || ""));
 
     t("the term card is on Paste Responses and Run Allocation", src.split("el.appendChild(_allocTermCard());").length - 1 === 2);
-    t("Clear All Responses now reaches the cloud (allowed past the empty-save guard, then saved)", has('formData=[];\r\n    _allowEmptySave("formdata");saveAll();toast("Form data cleared");'));
+    t("Clear All Responses now reaches the cloud (allowed past the empty-save guard, then saved)", has('formData=[];_lastUpload=null;\r\n    _allowEmptySave("formdata");saveAll();toast("Form data cleared");'));
     t("Clear Results is gone: it dropped every place at one click (v206)", !has('},"Clear Results"));'));
     t("a sync clash on the term setting is named in plain words", has('p==="_term"?"term being allocated"'));
 
@@ -3810,8 +3813,7 @@ function v190Tests() {
     E.run();
     t("the run log's override count ignores the remembered fixes", E.actions.some(a => /using 0 half-term overrides/.test(a)), E.actions.join(" | "));
   }
-  t("Parse & Merge applies remembered fixes to what it merged, before anything reads it",
-    has("formData=[...existingMap.values()];\r\n    const _nf=applyRememberedNameFixes(formData);"));
+  t("an upload applies remembered fixes before it compares anything", /applyRememberedNameFixes\(\[nx\]\);[\s\S]*const diff=/.test(grab("function planResponses(R,opts){", "\r\n}", "planResponses")));
   t("Patch Choices remembers a fix only when it changed something", has("if(count)rememberNameFix(from,to);"));
   t("remembered fixes are listed with a Forget button", has('forgetNameFix(from);saveAll();') && has("Remembered fixes — applied automatically"));
   t("unrecognised names can be clicked into the fix box", has("onClick:()=>{fromInp.value=v;fromInp.focus();}"));
@@ -4918,7 +4920,7 @@ function v212Tests() {
   // ── nothing lost in the move ──
   const page = a => grab("function " + a + "(el){", "\r\n}", a);
   const all = page("renderAllocCheck") + page("renderAllocResults") + page("renderAllocPaste");
-  t("every tool from the old page still has a home", ["renderUnmatchedResponses", "renderNameFixes", "renderMoveChoices", "renderResponsesTable", "renderBulkAssign", "renderPerDateImport", "renderSubGroupSplitter"].every(f => all.includes(f + "(el)") && src.split("function " + f + "(el){").length === 2));
+  t("every tool from the old page still has a home", ["renderUnmatchedResponses", "renderNameFixes", "renderMoveChoices", "renderResponsesTable", "renderBulkAssign", "renderSubGroupSplitter"].every(f => all.includes(f + "(el)") && src.split("function " + f + "(el){").length === 2));
   t("whole-year-group changes start with only the Saturdays to come ticked", page("renderBulkAssign").includes("checked:!_diHasHappened(di)"));
   t("a register that redraws itself keeps the steps on show", !/renderRegisters\(m\)/.test(src.replace("else renderRegisters(m);}", "")) && has('if(currentTab==="alloc")renderAlloc(m)'));
   t("every place a button jumps to on Notices exists", [...src.matchAll(/_goNotices\("([^"]+)"\)/g)].length === 5 && [...src.matchAll(/_goNotices\("([^"]+)"\)/g)].every(x => src.split('id:"' + x[1] + '"').length === 2));
@@ -4931,6 +4933,94 @@ function v212Tests() {
   const c = x.S.choice(ros), cnt = {}; c.slice(1).forEach(q => { cnt[q[10]] = (cnt[q[10]] || 0) + 1; });
   t("real data: everyone who chose has a result in the choices file", ros.filter((q, i) => c[i + 1][6] && !c[i + 1][10]).length === 0);
   console.log("        real data: steps " + JSON.stringify(x.S.notes()) + " · Spring 1 " + JSON.stringify(cnt) + " · still to choose " + x.S.missing().length);
+}
+async function v213Tests() {
+  S("v213 — One upload for both kinds of sheet, and nothing saved before it is shown");
+  const D = [["12/12/2026", "A2"], ["09/01/2027", "Sp1"], ["16/01/2027", "Sp1"], ["27/02/2027", "Sp2"]].map(([full, half]) => ({ full, label: full.slice(0, 5), half }));
+  const e = x => x + "@example.test", P = (x, o) => Object.assign({ email: e(x), yg: "Year 10", forename: x, surname: "Zz" + x }, o), T = n => "0" + n + "/12/2026 10:00:00";
+  const A = [{ n: "Golf", cap: 2, di: [0, 1, 2, 3] }, { n: "Chess", cap: 9, di: [0, 1, 2, 3] }, { n: "Art, Craft & Tea", cap: 9, di: [3] }];
+  const F = (x, t, a, b) => ({ email: e(x), timestamp: t, house: "G", s1c1: a[0] || "", s1c2: a[1] || "", s1c3: a[2] || "", s2c1: (b || [])[0] || "", s2c2: "", s2c3: "", c1: a[0] || "", c2: a[1] || "", c3: "" });
+  const N = { Sp1: "Spring 1", Sp2: "Spring 2", A2: "Autumn 2" };
+  const W = o => ENG(Object.assign({ acts: A, dates: D, labels: N, ao: { _term: "Spring" }, today: 20270101, fd: [], pupils: ["ann", "bob", "cat", "dan"].map(x => P(x)).concat([P("eve", { altEmails: ["mum@home.test"] })]) }, o));
+  const H6 = ["Timestamp", "Email Address", "House", ...["Spring 1", "Spring 2"].flatMap(h => ["First", "Second", "Third"].map(c => h + " " + c + " choice"))], row = (x, t, ...c) => [t, /@/.test(x) ? x : e(x), "Gate", ...c, "", "", "", "", "", ""].slice(0, 9);
+  let w = W(), R, pl;
+
+  // ── reading ──
+  t("a comma, a quote or a line break inside a quoted cell stays in the cell", JSON.stringify(w.U.text('\uFEFFa,"Art, Craft",c\r\n"x ""y""","1\n2",\r\n,,\r\n')) === '[["a","Art, Craft","c"],["x \\"y\\"","1\\n2",""]]', JSON.stringify(w.U.text('\uFEFFa,"Art, Craft",c\r\n"x ""y""","1\n2",\r\n,,\r\n')));
+  t("tabs and semicolons too, and a stray quote mark in a cell is only a quote mark", w.U.text("a\tb,c\n1\t2")[0].join("|") === "a|b,c" && w.U.text("a;b\n1;2")[1].join("|") === "1|2" && w.U.text('a,b\n5" pot,x')[1].join("|") === '5" pot|x');
+  t("Excel's day counts turn back into dates and times", w.U.xl("46396") === "09/01/2027" && w.U.xl("46396.5") === "09/01/2027 12:00:00" && w.U.xl("12345") === "12345" && w.U.xl("Golf") === "Golf", w.U.xl("46396"));
+  R = w.U.read([H6, row("ann", T(1), "Golf")]);
+  t("the form's own headings are understood", R.kind === "choices" && !R.guessed && !R.oneHalf && R.map.s1c1[0] === 3 && R.map.s2c3[0] === 8 && R.map.timestamp === 0 && R.map.house === 2, JSON.stringify(R));
+  R = w.U.read([["House", "Third choice", "First choice", "Second choice", "Email", "Timestamp"], ["Gate", "", "Golf", "Chess", e("ann"), T(1)]]);
+  t("columns in any order; three choices with no half-term named are asked about", R.kind === "choices" && R.oneHalf && R.map.s1c1[0] === 2 && R.map.s1c2[0] === 3 && R.map.s1c3[0] === 1 && !R.guessed);
+  R = w.U.read([["Timestamp", "Email", "House", "Spring 1 (9 Jan to 6 Feb): First choice", "Second choice", "Third choice", "Spring 2 First choice", "Second choice", "Third choice"], row("ann", T(1), "Golf")]);
+  t("a date inside a choice heading doesn't make it a Saturday; 'Second choice' belongs to the half-term before it", R.kind === "choices" && R.map.s1c2[0] === 4 && R.map.s2c1[0] === 6 && R.map.s2c3[0] === 8, JSON.stringify(R.map));
+  R = w.U.read([["Timestamp", "Email", "House", "Y9 Spring 1 First choice", "Y10 Spring 1 First choice"], [T(1), e("ann"), "G", "", "Golf"], [T(1), e("bob"), "G", "Chess", ""]]);
+  t("a form with a section for each year group: whichever column was filled in is used", w.U.plan(R).adds.map(a => a.nx.s1c1).join() === "Golf,Chess");
+  R = w.U.read([row("ann", T(1), "Golf", "Chess")]);
+  t("no heading row: the form's own order, and it says it guessed", R.kind === "choices" && R.guessed && R.map.s1c1[0] === 3 && w.U.plan(R).adds[0].nx.s1c2 === "Chess");
+  t("last term's file is refused, and it says why", /Autumn 2.*Spring 1 and Spring 2/.test(w.U.read([["Email", "Autumn 2 First choice"], [e("ann"), "Golf"]]).why));
+  t("a sheet with no emails, no rows, or nothing it knows is refused", !w.U.read([["Name", "First choice"], ["x", "Golf"]]).kind && !w.U.read([H6]).kind && !w.U.read([]).kind);
+  t("a list that only happens to have emails in it is refused", !w.U.read([["Code", "Name", "Email", "Room"], ["AB", "A Bee", e("ann"), "7"]]).kind && !w.U.read([["AB", e("ann"), "x", "y"]]).kind);
+  t("a sheet with nothing but emails is refused", !w.U.read([["Email"], [e("ann")]]).kind);
+
+  // ── responses ──
+  w = W({ fd: [F("ann", T(2), ["Golf"], ["Chess"]), F("bob", T(5), ["Golf"]), Object.assign(F("eve", T(2), ["Golf"]), { submittedEmail: "mum@home.test" }), { email: "", s1c1: "Golf" }, { email: "", s1c1: "Chess" }] });
+  const rows = [H6, row("ann", T(3), "Chess"), row("bob", T(4), "Chess"), row("cat", T(3), "Golf"), row("cat", T(4), "Chess", "Gollf"), row("mum@home.test", T(2), "Golf"), row("who@home.test", T(3), "Golf"), row("dan", T(3)), ["", "", "", "Golf", "", "", "", "", ""]];
+  const before = JSON.stringify(w.forms); pl = w.U.plan(w.U.read(rows));
+  t("looking changes nothing", JSON.stringify(w.forms) === before);
+  t("new, changed, the same, older and empty are told apart", pl.adds.length === 2 && pl.changes.length === 1 && pl.same === 1 && pl.older === 1 && pl.blank === 1 && pl.noEmail === 1 && pl.twice === 1, JSON.stringify([pl.adds.length, pl.changes.length, pl.same, pl.older, pl.blank, pl.noEmail, pl.twice]));
+  t("…with the wrong name and the unknown address listed", [...pl.names].join() === "Gollf" && pl.strangers.join() === "who@home.test");
+  t("saved", await w.U.save(rows) === true && w.forms.length === 7);
+  const f = x => w.forms.filter(q => q.email === e(x));
+  t("a half-term left empty in the sheet doesn't empty the choices LEX has", f("ann")[0].s1c1 === "Chess" && f("ann")[0].s2c1 === "Chess" && f("ann")[0].c1 === "Chess");
+  t("…and choices for one half don't move a pupil down the queue for the other", f("ann")[0].timestamp === T(2));
+  t("a later response is never replaced by an earlier one", f("bob")[0].s1c1 === "Golf" && f("bob")[0].timestamp === T(5));
+  t("the last of two from one pupil is used, once", f("cat").length === 1 && f("cat")[0].s1c1 === "Chess");
+  t("sent again from a parent's address: still one row", f("eve").length === 1);
+  t("responses with no address are kept (every one but the last used to vanish)", w.forms.filter(q => !q.email).length === 2);
+  t("undo puts every response back", w.U.undo() === true && JSON.stringify(w.forms) === before);
+  await w.U.save(rows); w.forms[0].s1c1 = "Golf";
+  t("…but not over a change made since", w.U.undo() === false && w.forms.length === 7);
+  w = W({ fd: [F("ann", T(2), ["Golf"])] }); const h3 = [["Timestamp", "Email", "House", "1st choice", "2nd choice", "3rd choice"], [T(3), e("ann"), "G", "Chess", "", ""]];
+  pl = w.U.plan(w.U.read(h3), { half: "Sp2" });
+  t("three columns go to the half-term chosen, and only that one", pl.changes[0].nx.s2c1 === "Chess" && pl.changes[0].nx.s1c1 === undefined && pl.halves.join() === "Sp2" && w.U.plan(w.U.read(h3), { half: "Sp1" }).changes[0].nx.s1c1 === "Chess");
+  t("a column can be corrected by hand", w.U.plan(w.U.read([H6, row("cat", T(1), "Golf", "Chess")]), { map: { s1c1: 4, s1c2: 3 } }).adds[0].nx.s1c1 === "Chess");
+  w = W({ ao: { _term: "Spring", _names: { gollf: "Golf" } }, fd: [F("ann", T(2), ["Golf"])] });
+  t("a remembered name fix is made before comparing, so it isn't a change", w.U.plan(w.U.read([H6, row("ann", T(3), "gollf")])).same === 1);
+  w = W(); t("no backup, no save", await (async () => { const v = W({ noBackup: true }); return await v.U.save([H6, row("ann", T(1), "Golf")]) === false && !v.forms.length; })());
+  t("something changed while it was saving: nothing is saved", await w.U.save([H6, row("ann", T(1), "Golf")], {}, s => { s.formData.push(F("ann", T(1), ["Chess"])); }) === false && w.forms.length === 1 && w.forms[0].s1c1 === "Chess");
+
+  // ── a sheet of Saturdays ──
+  const O = o => W(Object.assign({ online: true, res: [{ email: e("ann"), half: "Sp1", alloc: "Golf" }, { email: e("bob"), half: "Sp1", alloc: "Golf" }], ado: { ["2|" + e("cat")]: "Chess", ["1|" + e("dan")]: "Chess" }, pendingDel: { ["1|" + e("ann")]: true } }, o));
+  const S1 = [["Name", "Email", "12/12/2026", "Sat 9 Jan", "16/01/2027", "20/01/2027"], ["x", e("ann"), "Chess", "oos", "golf", "Chess"], ["x", e("bob"), "", "Golf", "", ""], ["x", e("cat"), "", "Golf", "clear", ""], ["x", e("dan"), "", "Golf", "CLEAR", ""], ["x", "no@x.test", "", "Golf", "", ""]];
+  w = O(); R = w.U.read(S1); pl = w.U.dates(R);
+  t("Saturdays are recognised; a date that isn't one is named and left out", R.kind === "dates" && R.dateCols.map(d => d.di).join() === "0,1,2" && /20\/01\/2027/.test(R.ignored.join()));
+  t("only real changes are listed", pl.writes.map(x => x.email.slice(0, 3) + x.di + ":" + x.act).join(" ") === "ann1:Out of school cat1:Golf cat2:null dan1:Golf" && pl.same === 3, pl.writes.map(x => x.email.slice(0, 3) + x.di + ":" + x.act).join(" ") + " same " + pl.same);
+  t("Saturdays gone by are left alone unless asked for", pl.past === 1 && w.U.dates(R, { past: true }).writes.some(x => x.di === 0 && x.act === "Chess"));
+  t("it warns when an activity would be over capacity", pl.over.length === 1 && /^Golf on 09\/01: 3 of 2$/.test(pl.over[0]), pl.over.join("|"));
+  t("an address nobody has is listed", pl.noPupil.join() === "no@x.test");
+  t("one unknown name stops the lot being saved", [...w.U.dates(w.U.read([["Email", "9 Jan 2027"], [e("ann"), "Gollf Clubb"]])).bad].join() === "Gollf Clubb" && /if\(P\.bad\.size\)\{[\s\S]{0,700}?buttons\(0\);return card;\}/.test(src));
+  t("an entry under a name that is no longer an activity is left as it is, not refused", (() => { const v = O({ ado: { ["1|" + e("ann")]: "Old name" } }), q = v.U.dates(v.U.read([["Email", "9 Jan 2027"], [e("ann"), "Old name"]])); return !q.bad.size && q.same === 1 && !q.writes.length; })());
+  t("the same pupil twice: the last is used, and sent once", (() => { const q = w.U.dates(w.U.read([["Email", "9 Jan 2027"], [e("cat"), "Golf"], [e("cat"), "Chess"]])); return q.writes.length === 1 && q.writes[0].act === "Chess" && q.twice === 1; })());
+  const was = JSON.stringify(w.ado);
+  t("saved, here and to the cloud; a delete still waiting for that day is dropped", await w.U.save(S1) === true && w.ado["1|" + e("ann")] === "Out of school" && w.ado["2|" + e("cat")] === undefined && w.sent.length === 4 && w.sent.filter(x => x.activity === "").length === 1 && !w.pendingDel["1|" + e("ann")] && w.gone.join() === "2|" + e("cat"));
+  w.ado["1|" + e("dan")] = "Art, Craft & Tea"; w.U.undo();
+  t("undo puts back what it changed, and leaves anything changed since", w.ado["1|" + e("ann")] === undefined && w.ado["2|" + e("cat")] === "Chess" && w.ado["1|" + e("cat")] === undefined && w.ado["1|" + e("dan")] === "Art, Craft & Tea", JSON.stringify(w.ado));
+  w = O(); t("changed on another screen while it was saving: nothing is saved", await w.U.save(S1, {}, s => { s.allocDateOverrides["1|" + e("cat")] = "Chess"; }) === false && !w.sent.length);
+
+  // ── there and back ──
+  const csv = rs => rs.map(q => q.map(w.S.cell).join(",")).join("\r\n");
+  w = O({ fd: [F("ann", T(2), ["Golf", "Chess"], ["Art, Craft & Tea"]), Object.assign(F("eve", T(2), ["Golf"]), { submittedEmail: "mum@home.test" })] });
+  pl = w.U.plan(w.U.read(w.U.text(csv(w.S.resp())))); t("the responses download goes straight back in with nothing to change", pl.same === 2 && !pl.adds.length && !pl.changes.length);
+  pl = w.U.dates(w.U.read(w.U.text(csv(w.S.sat(["ann", "bob", "cat"].map(x => P(x)), [0, 1, 2, 3])))), { past: true }); t("…and so does the Saturday one", pl.writes.length === 0 && pl.same > 0 && !pl.bad.size);
+
+  if (!BK) { skip++; console.log("  SKIP  no backup — real-data uploads"); return; }
+  const B = BK, cl = q => JSON.parse(JSON.stringify(q)), x = ENG({ labels: N, acts: B.acts, dates: B.dates, pupils: cl(B.pupils), fd: cl(B.formData), ao: Object.assign(cl(B.allocOverrides), { _term: "Spring" }), ado: cl(B.allocDateOverrides), res: B.allocRes, att: B.attendance, today: 20261224 });
+  pl = x.U.plan(x.U.read(x.U.text(csv(x.S.resp()))));
+  t("real data: every response goes out and comes back the same", pl.same === B.formData.length && !pl.adds.length && !pl.changes.length && !pl.names.size, JSON.stringify([pl.same, pl.adds.length, pl.changes.length, [...pl.names]]));
+  R = x.U.read(x.U.text(csv(x.S.sat(B.pupils.filter(q => q.email), B.dates.map((_, i) => i))))); pl = x.U.dates(R, { past: true });
+  t("real data: the whole year's Saturdays go out and come back with nothing to change", R.dateCols.length === B.dates.length && !pl.writes.length && !pl.bad.size && !pl.noPupil.length, JSON.stringify([R.dateCols.length, pl.writes.slice(0, 2).map(q => [q.di, q.from, q.act]), [...pl.bad].slice(0, 4)]));
 }
 // ── summary ──────────────────────────────────────────────────────────────────
 (async () => {
@@ -5006,6 +5096,8 @@ function v212Tests() {
   catch (e) { fail++; failures.push("v211 → the tests threw: " + e.message); console.log("  FAIL  the v211 tests threw — " + (e.stack || e)); }
   try { v212Tests(); }
   catch (e) { fail++; failures.push("v212 → the tests threw: " + e.message); console.log("  FAIL  the v212 tests threw — " + (e.stack || e)); }
+  try { await v213Tests(); }
+  catch (e) { fail++; failures.push("v213 → the tests threw: " + e.message); console.log("  FAIL  the v213 tests threw — " + (e.stack || e)); }
   try { await v186Tests(); }
   catch (e) { fail++; failures.push("v186 → the tests threw: " + e.message); console.log("  FAIL  the v186 tests threw — " + (e.stack || e)); }
   try { await blockTests(); }
