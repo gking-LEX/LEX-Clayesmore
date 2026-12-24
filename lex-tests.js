@@ -26,6 +26,10 @@ if (!fs.existsSync(HTML)) {
   console.error(`Cannot find ${HTML}\nUsage: node lex-tests.js <LEX html> [backup.json] [export.csv]`);
   process.exit(2);
 }
+// v217: a misplaced block once ended this file half-way, quietly and with exit code 0. Only the last line
+// calls process.exit, so stopping any other way is a failure.
+let finished = false;
+process.on("exit", () => { if (!finished) { console.log("  FAIL  the tests stopped before the end"); process.exitCode = 1; } });
 const src = fs.readFileSync(HTML, { encoding: "utf-8" });
 const BK = BACKUP && fs.existsSync(BACKUP) ? JSON.parse(fs.readFileSync(BACKUP, "utf-8")) : null;
 const CSVTEXT = CSV && fs.existsSync(CSV) ? fs.readFileSync(CSV, "utf-8").replace(/^\uFEFF/, "") : null;
@@ -971,6 +975,7 @@ var ENG_SRC = [
   grab("function _actYearSet(a){", "\r\n}", "_actYearSet"),
   grab("function _actOpenToYg(a,yg){", "\r\n}", "_actOpenToYg"),
   grab("function _choicesFor(fd,half){", "\r\n}", "_choicesFor"),
+  grab("function _rowChoices(row,half){", "\r\n}", "_rowChoices"), grab("function halvesInOrder(){", "\r\n", "halvesInOrder"),
   grab("function _resolveChoice(raw){", "\r\n}", "_resolveChoice"),
   grab("function allocPrescribedChoiceScan(half,rows){", "\r\n}", "allocPrescribedChoiceScan"),
   grab("function _centralCoverFor(email,half){", "\r\n}", "_centralCoverFor"),
@@ -980,7 +985,7 @@ var ENG_SRC = [
   grab("function setAllocOverrideReason(half,email,why){", "\r\n}", "setAllocOverrideReason"),
   grab("function clearHalfOverride(half,email){", "\r\n}", "clearHalfOverride"),
   grab("function overrideWantsReason(half,email){", "\r\n}", "overrideWantsReason"),
-  grab("function allocPriorHalves(fd,half,runRows,engMap){", "\r\n}", "allocPriorHalves"),
+  grab("function allocPriorHalves(fd,half,runRows,engMap){", "\r\n}", "allocPriorHalves"), grab("function _samePair(a,b){", "\r\n", "_samePair"),
   grab("function _allocBeats(s,h,a){", "\r\n}", "_allocBeats"),
   grab("function _preRunBackup(){", "\r\n}", "_preRunBackup"),
   // v206: places are protected
@@ -5046,6 +5051,61 @@ function v214Tests() {
   t("staff can sort timetables by what pupils do on a date; those with nothing come last", o === "Birch,Ash,Cole,Dale", o);
 }
 
+function v217Tests() {
+  S("v217 — missing out in an earlier term counts");
+  // Synthetic world. Every address below is invented (public repository).
+  const D = [["05/09/2026", "A1"], ["12/09/2026", "A1"], ["07/11/2026", "A2"], ["14/11/2026", "A2"], ["09/01/2027", "Sp1"], ["27/02/2027", "Sp2"], ["24/04/2027", "S1"]].map(x => ({ full: x[0], half: x[1] }));
+  const every = [0, 1, 2, 3, 4, 5, 6], A = (n, cap, di) => ({ n, cap, di: di || every });
+  const acts = [A("Golf", 1), A("Chess", 9), A("Radio", 9), A("Drama then Art", 9), A("Art then Drama", 9), A("Karting", 9, [1, 2])];
+  const first = "miss@x.test", quick = "quick@x.test";
+  const form = (e, ts, s1, s2) => ({ email: e, timestamp: ts, s1c1: s1 || "", s1c2: s1 ? "Chess" : "", s1c3: "", c1: s1 || "", s2c1: s2 || "", s2c2: s2 ? "Chess" : "", s2c3: "" });
+  // quick@ answered first; miss@ goes ahead only if an earlier miss is counted.
+  const fd = () => [form(quick, "01/12/2026 09:00:00", "Golf"), form(first, "02/12/2026 09:00:00", "Golf")];
+  const was = (half, s1, s2, alloc, st, more) => Object.assign(form(first, "", s1, s2), { half, alloc, st, lvl: 1 }, more);
+  const W = (res, o) => Object.assign({ acts, dates: D, fd: fd(), res, ao: { _term: "Spring" }, pupils: [{ email: first }, { email: quick }] }, o);
+  const got = (res, o) => { const out = ENG(W(res, o)).run(); return ((out.res.find(r => ne(r.email) === first && r.half === "Sp1") || {}).alloc) + " " + out.log.some(l => l.includes("fairness boost")); };
+  const J = JSON.stringify;
+  const wentFirst = (n, res, o) => t(n, got(res, o) === "Golf true", got(res, o));
+  const waited = (n, res, o) => t(n, got(res, o) === "Chess false", got(res, o));
+  waited("nothing to go on: the earlier response goes first", []);
+  wentFirst("missed out in Autumn 1: goes first in Spring 1", [was("A1", "Radio", "", "Chess", "2ND")]);
+  waited("had their first choice in Autumn: no priority", [was("A1", "Radio", "", "Radio", "1ST")]);
+  wentFirst("Autumn 2 is read from the second set of choices", [was("A2", "Chess", "Radio", "Chess", "2ND")]);
+  waited("…not the first", [was("A2", "Radio", "Chess", "Chess", "1ST")]);
+  waited("a pupil who has gone since isn't mistaken for them", [Object.assign(was("A1", "Radio", "", "Chess", "2ND"), { email: "someone@x.test" })]);
+  waited("only one Autumn half-term with dates: its choices are the first set", [was("A2", "Chess", "Radio", "Chess", "1ST")], { dates: D.map(d => d.half === "A1" ? { full: d.full, half: "LEX Week" } : d) });
+  wentFirst("moved off it on every date: a miss", [was("A1", "Radio", "", "Radio", "1ST")], { ado: { ["0|" + first]: "Chess", ["1|" + first]: "Chess" } });
+  waited("moved onto it by date: not a miss", [was("A1", "Radio", "", "Chess", "2ND")], { ado: { ["1|" + first]: "Radio" } });
+  waited("placed for them by us: not a miss", [was("A1", "Radio", "", "Chess", "CENTRAL")]);
+  waited("moved by hand with no reason: not a miss", [was("A1", "Radio", "", "Chess", "OVERRIDE", { isOverride: true })], { ao: { _term: "Spring", a1: { [first]: "Chess" } } });
+  wentFirst("…swapped after missing out: a miss", [was("A1", "Radio", "", "Chess", "OVERRIDE", { isOverride: true })], { ao: { _term: "Spring", a1: { [first]: "Chess" }, _reason: { a1: { [first]: { to: "Chess", why: "missed" } } } } });
+  // what isn't a miss
+  waited("the same two activities the other way round are what they chose", [was("A1", "Drama then Art", "", "Drama then Art", "1ST")], { ado: { ["0|" + first]: "Art then Drama", ["1|" + first]: "Art then Drama" } });
+  waited("given it, then out of school every time it ran: not a miss", [was("A1", "Karting", "", "Karting", "1ST")], { ado: { ["0|" + first]: "Radio", ["1|" + first]: "Out of school" } });
+  wentFirst("…but put on something else when it ran is", [was("A1", "Karting", "", "Karting", "1ST")], { ado: { ["0|" + first]: "Out of school", ["1|" + first]: "Radio" } });
+  wentFirst("…and so is never being given it, then away", [was("A1", "Radio", "", "Chess", "2ND")], { ado: { ["0|" + first]: "Out of school", ["1|" + first]: "Out of school" } });
+  // names
+  wentFirst("a first choice that has since come off the list still counts", [was("A1", "Fencing", "", "Chess", "2ND")]);
+  waited("…one LEX didn't know at the time doesn't", [was("A1", "Fencing", "", "Chess", "1ST", { whyNot: [{ act: "Fencing", reason: "not found" }] })]);
+  // Summer counts both, and more misses go first
+  {
+    const both = [was("A1", "Radio", "", "Chess", "2ND"), was("Sp1", "Radio", "", "Chess", "2ND"), Object.assign(was("A1", "Radio", "", "Chess", "2ND"), { email: quick })];
+    const out = ENG(W(both, { ao: { _term: "Summer" } })).run();
+    t("in Summer, two misses go ahead of one", out.log.some(l => l.includes(first + " → Golf") && l.includes("A1, Sp1")) && out.res.find(r => ne(r.email) === quick && r.half === "S1").alloc === "Chess", out.log.filter(l => /→/.test(l)).join(" | "));
+    t("…and Autumn's and Spring's results stay as they were", J(out.res.filter(r => r.half !== "S1")) === J(both));
+  }
+  {
+    // Spring 1 already run without the priority: pressing the green button moves nobody.
+    const had = [was("A1", "Radio", "", "Chess", "2ND"), Object.assign(form(quick, "", "Golf"), { half: "Sp1", alloc: "Golf", st: "1ST", lvl: 1 }), was("Sp1", "Golf", "", "Chess", "2ND")];
+    const E = ENG(W(had)), out = E.go("all"), on = e => out.res.find(r => ne(r.email) === e && r.half === "Sp1");
+    t("a place already held isn't taken to give to them", on(quick).alloc === "Golf" && on(first).alloc === "Chess" && !out.run.moved.length);
+    t("…and a kept place doesn't claim they went first for it", J(on(first).missedHalves) === "[]", J(on(first).missedHalves));
+    const E2 = ENG(W(had.map(r => r.half === "Sp1" && ne(r.email) === first ? Object.assign({}, r, { missedHalves: ["A1"] }) : r))).go("all");
+    t("…or lose it if they did", J(E2.res.find(r => ne(r.email) === first && r.half === "Sp1").missedHalves) === '["A1"]');
+  }
+  t("the Run page says earlier terms count, and being away doesn't", src.includes("Autumn counts in Spring, and both count in Summer. Being out of school doesn't count as missing it."));
+}
+
 function v215Tests() {
   S("v215 — one pupil, all year");
   const D = [{ full: "12/09/2026", half: "A1", label: "Sat 12 Sep 2026" }, { full: "09/01/2027", half: "Sp1", label: "Sat 9 Jan 2027" }, { full: "16/01/2027", half: "Sp1", label: "Sat 16 Jan 2027" }, { full: "13/03/2027", half: "Sp2", label: "Sat 13 Mar 2027" }];
@@ -5059,9 +5119,9 @@ function v215Tests() {
     function findActByName_exact(n){return acts.find(a=>a.n===n)||null;} function findActByName(n){return acts.find(a=>a.n.toLowerCase()===String(n||"").toLowerCase())||null;}
     function _formHalves(){return ["Sp1","Sp2"];} function cmpPupilYgSurnameRaw(a,b){return (a.surname||"").localeCompare(b.surname||"");}
     ${["function parseDateDmy(", "function sortedDateIndices(){", "function _diHasHappened(di,todayYmd){", "function halfLabel(half){", "function getEffectiveAllocOnDate(ne,di,engMap){", "function _stripChargeSuffix(",
-      "function _choicesFor(fd,half){", "function _resolveChoice(raw){", "function _halfOverrideKey(half,ne){", "function allocOverrideReason(half,email){", "function allocRegisterSaysOnDate(email,di){",
+      "function _choicesFor(fd,half){", "function _rowChoices(row,half){", "function _resolveChoice(raw){", "function _halfOverrideKey(half,ne){", "function allocOverrideReason(half,email){", "function allocRegisterSaysOnDate(email,di){",
       "function findPupilsLike(q){", "function _whyNotText(w){", "function pupilYear(email){", "function pupilLogLine(r,ne,yg){", "function pupilChanges(ne,yg,cloud){"].map(a => grab(a, "\r\n}", a)).join("\n")}
-    ${["function halvesInOrder(){", "function _isOutOfSchool(v){", "function _actFamily(n){", "function _relatedAct(a,b){", "function _formSlot("].map(a => grab(a, "\r\n", a)).join("\n")}
+    ${["function halvesInOrder(){", "function _termOfHalf(half){", "function _isOutOfSchool(v){", "function _actFamily(n){", "function _relatedAct(a,b){", "function _formSlot("].map(a => grab(a, "\r\n", a)).join("\n")}
     ${grab("const OVR_REASONS={", "\r\n};", "OVR_REASONS")}
     return {pupilYear,pupilLogLine,pupilChanges,findPupilsLike,_whyNotText};`)(Object.assign({ dates: D, acts: A }, W));
   const E = "ann@example.test", H = (W, half) => M(W).pupilYear(E).find(x => x.half === half);
@@ -5071,6 +5131,8 @@ function v215Tests() {
   t("how they were placed is in words", x.how === "The run gave them Chess, their 2nd choice.", x.how);
   x = H({ fd: [{ email: E, s1c1: "Chess" }], res: [{ email: E, half: "A1", alloc: "Golf", lvl: 1, st: "1ST", s1c1: "Golf", s1c2: "Rowing" }] }, "A1");
   t("an earlier term shows the choices its own run used, not this term's responses", x.choices.map(c => c.name).join() === "Golf,Rowing" && x.choices[0].got && !x.choices[1].got, JSON.stringify(x.choices));
+  x = M({ acts: [{ n: "Golf", di: [0, 4] }, { n: "Chess", di: [4] }], dates: D.concat({ full: "07/11/2026", half: "A2", label: "Sat 7 Nov 2026" }), res: [{ email: E, half: "A2", alloc: "Chess", lvl: 1, st: "1ST", s1c1: "Golf", s2c1: "Chess" }] }).pupilYear(E).find(y => y.half === "A2");
+  t("v217: Autumn 2 shows Autumn 2's choices, not Autumn 1's", x.choices.map(c => c.name).join() === "Chess" && x.choices[0].got, JSON.stringify(x.choices));
   x = H({ fd: [{ email: E, s1c1: "Bake-Off" }], ado: { ["1|" + E]: "Bake-Off K", ["2|" + E]: "Bake-Off K" }, res: [{ email: E, half: "Sp1", alloc: "Bake-Off", lvl: 1, st: "1ST" }] }, "Sp1");
   t("a group of the activity they chose counts as getting it, on the days they are on it", x.choices[0].got && x.choices[0].note === "Got it, as Bake-Off K" && x.how === "The run gave them Bake-Off, their 1st choice.", JSON.stringify(x));
   x = H({ fd: [{ email: E, s1c1: "Golf" }], ado: { ["1|" + E]: "Chess", ["2|" + E]: "Chess" }, res: [{ email: E, half: "Sp1", alloc: "Golf", lvl: 1, st: "1ST" }] }, "Sp1");
@@ -5275,6 +5337,8 @@ function v216Tests() {
   catch (e) { fail++; failures.push("v215 → the tests threw: " + e.message); console.log("  FAIL  the v215 tests threw — " + (e.stack || e)); }
   try { v216Tests(); }
   catch (e) { fail++; failures.push("v216 → the tests threw: " + e.message); console.log("  FAIL  the v216 tests threw — " + (e.stack || e)); }
+  try { v217Tests(); }
+  catch (e) { fail++; failures.push("v217 → the tests threw: " + e.message); console.log("  FAIL  the v217 tests threw — " + (e.stack || e)); }
   try { await v186Tests(); }
   catch (e) { fail++; failures.push("v186 → the tests threw: " + e.message); console.log("  FAIL  the v186 tests threw — " + (e.stack || e)); }
   try { await blockTests(); }
@@ -5285,5 +5349,6 @@ function v216Tests() {
   console.log(`${pass} passed · ${fail} failed · ${skip} skipped`);
   if (failures.length) { console.log("\nFailures:"); failures.forEach(f => console.log("  • " + f)); }
   console.log("═".repeat(60));
+  finished = true;
   process.exit(fail ? 1 : 0);
 })();

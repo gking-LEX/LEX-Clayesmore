@@ -13,7 +13,7 @@
 // banner on every screen. After a reload into a current copy the list is shown, not lost.
 (function(W){
   'use strict';
-  var V=216;                                    // = CURRENT_VERSION without the "v" (lex-tests checks)
+  var V=217;                                    // = CURRENT_VERSION without the "v" (lex-tests checks)
   var JKEY='lex12-blockedwrites',MAXJ=300;
   var AUDIT=/\/rest\/v1\/(lex_log|lex_signins)(\?|$)/;   // the database records the version, never refuses
   var NOISE=/-(presence|appversion|synctest)/;           // lex_data keys that are nobody's edits
@@ -1291,7 +1291,7 @@ function buildExcelFilterPopup(opts){
 //   SYSTEM_YEAR_LABEL = "2026-27"
 //   PLANNING_YEAR_MODE = true  (shows yellow "Planning Year — not yet active" banner)
 //   LS_PREFIX = "lex12-"
-const CURRENT_VERSION = 'v216';
+const CURRENT_VERSION = 'v217';
 const DEBUG=false; // v121: gate verbose logs; console.error/warn stay live
 function dlog(){ if(DEBUG){ try{ console.log.apply(console,arguments); }catch(_){} } }
 // ── Admin allow-list (v109) ───────────────────────────────
@@ -8871,12 +8871,12 @@ function pupilYear(email){
   return halvesInOrder().map(half=>{
     const row=(allocRes||[]).find(r=>r&&r.half===half&&normEmail(r.email)===ne)||null;
     // The responses held now are this term's. Earlier terms' choices are kept on their result rows.
-    const from=live.includes(half)?fd||row:row,k=_halfOverrideKey(half,ne),ovr=k==null?"":allocOverrides[half.toLowerCase()][k];
+    const ch=live.includes(half)?_choicesFor(fd||row,half):_rowChoices(row,half),k=_halfOverrideKey(half,ne),ovr=k==null?"":allocOverrides[half.toLowerCase()][k];
     const sats=sortedDateIndices().filter(di=>(dates[di].half||"S1")===half).map(di=>{
       const own=allocDateOverrides[di+"|"+ne],act=getEffectiveAllocOnDate(ne,di,eng)||"",past=_diHasHappened(di);
       return {di,act,past,oneOff:own!==undefined,mark:past?allocRegisterSaysOnDate(ne,di):null};});
     const on=[...new Set(sats.map(s=>s.act).filter(Boolean))],why=(row&&row.whyNot)||[];
-    const named=[],choices=_choicesFor(from,half).map(raw=>{
+    const named=[],choices=ch.map(raw=>{
       if(!raw)return null;
       const act=_resolveChoice(raw),name=act||_stripChargeSuffix(raw),again=named.indexOf(name);named.push(name);
       if(again>=0)return {name,got:false,note:"The same choice again"};
@@ -8893,7 +8893,7 @@ function pupilYear(email){
     else if(choices.length)how="Not placed yet.";
     if(row&&row.alloc&&!ovr&&row.st!=="CENTRAL"&&!on.some(v=>_relatedAct(v,row.alloc)))how+=" Changes since then took them off it on every Saturday.";
     const missed=(row&&row.missedHalves)||[];
-    if(missed.length&&!ovr&&row.st!=="CENTRAL")how+=" They were placed early because they missed their first choice in "+missed.map(halfLabel).join(" and ")+".";
+    if(missed.length&&!ovr&&row.st!=="CENTRAL")how+=" They went early in the queue because they missed their first choice in "+missed.map(halfLabel).join(" and ")+".";
     return {half,choices,how,sats,on,past:sats.every(s=>s.past),any:!!(choices.length||how||on.length||sats.some(s=>s.oneOff||s.mark))};
   });
 }
@@ -9009,7 +9009,7 @@ function renderAllocRun(el){
   const rules=h("div",{style:{background:"var(--surface2)",borderRadius:"6px",padding:"12px",fontSize:"12px",color:"var(--text2)",lineHeight:"1.8"}});
   rules.appendChild(h("div",null,h("strong",{style:{color:"var(--accent)"}},"Places are kept"),": A pupil who has a place keeps it. The rules below decide only for pupils without one, unless you re-allocate everyone."));   // v206
   rules.appendChild(h("div",null,h("strong",{style:{color:"var(--accent)"}},"1. Manual overrides"),": Applied first — always take precedence."));
-  rules.appendChild(h("div",null,h("strong",{style:{color:"var(--accent)"}},"2. Fairness priority"),": Pupils who missed their 1st choice in an earlier half-term this year go first — judged by what they actually had on each date, per-date moves included. A half-term override counts by the reason recorded for it."));
+  rules.appendChild(h("div",null,h("strong",{style:{color:"var(--accent)"}},"2. Fairness priority"),": Pupils who missed their 1st choice in an earlier half-term this year go first — judged by what they actually had on each date, per-date moves included. Autumn counts in Spring, and both count in Summer. Being out of school doesn't count as missing it. A half-term override counts by the reason recorded for it."));
   rules.appendChild(h("div",null,h("strong",{style:{color:"var(--accent)"}},"3. Repeats"),": A pupil who already had an activity (or one in its family) earlier this year comes after every first-time pupil who put it 1st. If places are left after them, the repeater still gets it."));
   rules.appendChild(h("div",null,h("strong",{style:{color:"var(--accent)"}},"4. Timestamp"),": Among equally-ranked pupils, earlier form submissions get priority (first come, first served). A choice made more than once counts once."));
   explCard.appendChild(rules);
@@ -10174,6 +10174,14 @@ function _choicesFor(fd,half){
   const sl=_formSlot(half);
   return [1,2,3].map(i=>(sl==="s1"?(fd["s1c"+i]||fd["c"+i]):fd["s2c"+i])||"").map(x=>String(x).trim());
 }
+// v217: the choices a stored result was made from, for a half-term of an earlier term. Which three
+// columns those are goes by the half-term's place in its OWN term: _formSlot knows only the term being
+// allocated, so with Spring chosen it gave Autumn 1's choices for Autumn 2.
+function _rowChoices(row,half){
+  if(!row)return [];
+  const s=halvesInOrder().filter(hv=>_termOfHalf(hv)===_termOfHalf(half)).indexOf(half)===1?"s2c":"s1c";
+  return [1,2,3].map(i=>String(row[s+i]||(s==="s1c"&&row["c"+i])||"").trim());
+}
 function _resolveChoice(raw){
   if(!raw)return null;const c=_stripChargeSuffix(raw);
   const a=findActByName_exact(c)||findActByName(c);return a?a.n:null;
@@ -10910,9 +10918,11 @@ function askOverrideReason(half,email){
 //     reason; a central placement, or a half they made no choice for, never counts.
 //   held: every activity they were on in an earlier half — the repeat rule's input.
 // Earlier halves come from dates[], not the engine's loop, which sees only _formHalves()'s
-// two. Choices exist only for the form's halves, so any other earlier half can add to `held`
-// but never to `missed`. Engine placements come from this run (engMap), not the stored
-// results, so re-running gives the same answer.
+// two. The form holds only the term being allocated, so a half of an earlier term is read from
+// its stored result, which keeps the choices it was made from. Until v217 those halves could not
+// count as missed: the responses are replaced when the term is switched, so nobody who missed out
+// in Autumn went first in Spring. runRows is therefore this run's rows AND the ones it kept.
+// Engine placements come from this run (engMap), so re-running gives the same answer.
 function allocPriorHalves(fd,half,runRows,engMap){
   const out={missed:[],held:[]};const ne=normEmail(fd&&fd.email);if(!ne)return out;
   const order=[];
@@ -10923,16 +10933,28 @@ function allocPriorHalves(fd,half,runRows,engMap){
     const had=[];
     dates.forEach((d,di)=>{if((d.half||"S1")!==E)return;const v=getEffectiveAllocOnDate(ne,di,engMap);if(v&&!had.includes(v))had.push(v);});
     had.forEach(v=>{if(!out.held.includes(v))out.held.push(v);});
-    if(!fh.includes(E))return;
-    const first=_choicesFor(fd,E).map(_resolveChoice).find(Boolean);
+    const row=(runRows||[]).find(r=>r&&r.half===E&&normEmail(r.email)===ne);
+    // An activity taken off the list since then was still their first choice. One LEX didn't know at the
+    // time never counted.
+    const first=fh.includes(E)?_choicesFor(fd,E).map(_resolveChoice).find(Boolean)
+      :_rowChoices(row,E).map(c=>c&&(_resolveChoice(c)||(((row.whyNot||[]).some(w=>w.act===c&&w.reason==="not found"))?null:_stripChargeSuffix(c)))).find(Boolean);
     if(!first)return;
     if(_halfOverrideKey(E,ne)!=null){if(allocOverrideReason(E,ne)==="missed")out.missed.push(E);return;}
-    const row=(runRows||[]).find(r=>r.half===E&&normEmail(r.email)===ne);
     if(row&&row.st==="CENTRAL")return;
-    if(!had.some(v=>_relatedAct(v,first)))out.missed.push(E);
+    if(had.some(v=>_relatedAct(v,first)||_samePair(v,first)))return;
+    // Given their first choice, then away or taken off it, and never put on anything else on a day it
+    // ran: they didn't lose the place to somebody else, so it is not a miss.
+    if(row&&row.alloc===first){
+      const a=findActByName(first),inE=dates.map((_,di)=>di).filter(di=>(dates[di].half||"S1")===E);
+      const ran=inE.filter(di=>a&&a.di.includes(di));
+      if((ran.length?ran:inE).every(di=>{const v=getEffectiveAllocOnDate(ne,di,engMap);return !v||_isOutOfSchool(v);}))return;
+    }
+    out.missed.push(E);
   });
   return out;
 }
+// "Pickle Ball then Crafts" and "Crafts then Pickle Ball" are the same two activities.
+function _samePair(a,b){const k=x=>String(x||"").toLowerCase().split(/ then /).map(s=>s.trim()).sort().join("|");return / then /i.test(a||"")&&k(a)===k(b);}
 // v167: the repeat rule. May pupil s take activity a from pupil h, who holds a place on it?
 // A pupil who already had a (or its family) earlier this year comes after every first-time
 // pupil who put a FIRST — and only them (Gideon, 27 Sept): a first-timer's 2nd or 3rd choice
@@ -11121,10 +11143,11 @@ function runAllocEngineV12(keep,dry){
     // allocated) come from the stored results, so the repeat rule still sees what pupils did.
     const _runEng={};
     _keptRes.concat(allRes).forEach(r=>{if(r.alloc&&r.alloc!=="__UNASSIGNED__")_runEng[normEmail(r.email)+"|"+r.half]=r.alloc;});
+    const _soFar=_keptRes.concat(allRes);   // v217: earlier terms' results too
     const remaining=_uniqueFd.filter(p=>!overriddenEmails.has(normEmail(p.email))).map(p=>{
       const _ts=_formTimestampMs(p.timestamp);
       const tsScore=_ts==null?Number.MAX_SAFE_INTEGER:_ts;   // v167: unreadable sorts last, never first
-      const _pr=allocPriorHalves(p,half,allRes,_runEng);
+      const _pr=allocPriorHalves(p,half,_soFar,_runEng);
       return{...p,tsScore,disappointmentCount:_pr.missed.length,missedHalves:_pr.missed,heldEarlier:_pr.held};
     });
 
@@ -11267,7 +11290,7 @@ function runAllocEngineV12(keep,dry){
         const w0=s.kept.whyNot||[];
         w0.forEach(w=>{const i=ch.indexOf(w.act);if(i>=0&&/^(full|repeat)/.test(w.reason||""))_wait(w.act,{email:p.email,choiceIndex:i,half});});
         log.push("  "+p.email+": keeps "+alloc+(ch.includes(alloc)?" (choice "+lvl+")":" — not among their choices now"));
-        allRes.push({...p,alloc,lvl,st:lvl===1?"1ST":lvl===2?"2ND":lvl===3?"3RD":"KEPT",half,isOverride:false,whyNot:w0});
+        allRes.push({...p,alloc,lvl,st:lvl===1?"1ST":lvl===2?"2ND":lvl===3?"3RD":"KEPT",half,isOverride:false,whyNot:w0,missedHalves:s.kept.missedHalves||[]});   // v217: why they were placed then, not now
         return;
       }
       const _why=s.whyNot.concat(s.unresolved.map(u=>({act:u.raw,reason:"not found"})));
