@@ -5111,7 +5111,7 @@ function v215Tests() {
     .pupilChanges(E, "", [{ ts: "2026-12-01T10:00:00+00:00", action: "OVERRIDE", detail: mine.detail, user_name: "Someone" }]);
   t("the shared log and this browser's own are joined, once each, newest first", ch.length === 2 && ch[0].text.endsWith("Chess → Golf") && ch[1].who === "Someone", JSON.stringify(ch));
   t("search finds by either name, either way round, and by email; one letter finds nobody", (() => { const q = M({ pupils: [{ forename: "Testina", pref: "Ann", surname: "Example", email: E }, { forename: "Bo", surname: "Other", email: "" }] }).findPupilsLike;
-    return q("ann ex").length === 1 && q("example testina".slice(0, 9)).length === 1 && q("ann@").length === 1 && !q("a").length && !q("bo o").length; })());
+    return q("ann ex").length === 1 && q("testina ex").length === 1 && q("example ann").length === 1 && q("ann@").length === 1 && !q("a").length && !q("bo o").length; })());
   t("the log is asked only for this pupil and whole-year changes", has('sharedLogLoad("pupil",300,"*"+ne+"*"),sharedLogLoad("pupil",300,"Bulk:*")'));
   t("Alloc History is gone, and nothing else writes to or clears its records but archiving", !has("renderAllocHistory") && !has("Save Results as History") && !has("Clear all allocation history"));
   if (!BK) return;
